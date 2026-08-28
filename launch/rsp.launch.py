@@ -12,7 +12,7 @@ def generate_launch_description():
 
     # Process the URDF file
     pkg_path = os.path.join(get_package_share_directory('twip'))
-    xacro_file = os.path.join(pkg_path,'urdf_v2','robot.urdf.xacro')
+    xacro_file = os.path.join(pkg_path,'urdf','robot.urdf.xacro')
 
     robot_description_config = Command(['xacro ', xacro_file])
     
