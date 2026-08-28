@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <xacro:include filename="inertial_properties.xacro"/>
+
+    <xacro:property name="scale_factor" value="0.001 0.001 0.001"/>
+    <xacro:property name="package_name" value="twip"/>
+
+    <!-- ****************************************************************************************** -->
+    <!-- ***************************************** Lidar ****************************************** -->
+    <!-- ****************************************************************************************** -->
+
+    <link name="lidar_link">
+        <visual>
+            <origin xyz="0 0 0"/>
+            <geometry>
+                <mesh filename="package://${package_name}/meshes/twip_lidar_link.stl" scale="${scale_factor}"/>
+            </geometry>
+            <material name="black"/>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0"/>
+            <geometry>
+                <mesh filename="package://${package_name}/meshes/twip_lidar_link.stl" scale="${scale_factor}"/>
+            </geometry>
+        </collision>
+        <xacro:lidar_link_inertial/>
+    </link>
+
+    <joint name="lidar_joint" type="fixed">
+        <parent link="body_link"/>
+        <child link="lidar_link"/>
+        <origin xyz="0 0 0.1117" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ****************************************************************************************** -->
+    <!-- ***************************************** IMU ******************************************** -->
+    <!-- ****************************************************************************************** -->
+
+    <link name="imu_link">
+        <visual>
+            <origin xyz="0 0 0"/>
+            <geometry>
+                <mesh filename="package://${package_name}/meshes/twip_imu_link.stl" scale="${scale_factor}"/>
+            </geometry>
+            <material name="black"/>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0"/>
+            <geometry>
+                <mesh filename="package://${package_name}/meshes/twip_imu_link.stl" scale="${scale_factor}"/>
+            </geometry>
+        </collision>
+        <xacro:imu_link_inertial/>
+    </link>
+
+    <joint name="imu_joint" type="fixed">
+        <parent link="body_link"/>
+        <child link="imu_link"/>
+        <origin xyz="0 0.0626 0.02" rpy="0 0 0"/>
+    </joint>
+
+</robot>

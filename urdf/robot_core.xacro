@@ -1,10 +1,14 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-    <xacro:include filename="inertial_properties.xacro"/>
+    <xacro:include filename="sensors.xacro"/>
     
     <material name="grey">
         <color rgba="0.4 0.4 0.4 1"/>
+    </material>
+
+    <material name="dark_grey">
+        <color rgba="0.25 0.25 0.25 1"/>
     </material>
 
     <material name="blue">
@@ -21,6 +25,8 @@
     <!-- ****************************************************************************************** -->
     <!-- ***************************************** Base ******************************************* -->
     <!-- ****************************************************************************************** -->
+
+    <link name="world"/>
 
     <link name="chassis_link">
         <visual>
@@ -39,13 +45,19 @@
         <xacro:chassis_link_inertial/>
     </link>
 
+    <joint name="chassis_joint" type="fixed">
+        <parent link="world"/>
+        <child link="chassis_link"/>
+        <origin xyz="0 0 0.05" rpy="0 0 0"/>
+    </joint>
+
     <link name="body_link">
         <visual>
             <origin xyz="0 0 0"/>
             <geometry>
                 <mesh filename="package://${package_name}/meshes/twip_body_link.stl" scale="${scale_factor}"/>
             </geometry>
-            <material name="black"/>
+            <material name="dark_grey"/>
         </visual>
         <collision>
             <origin xyz="0 0 0"/>

@@ -19,6 +19,24 @@
     <xacro:property name="body_link_iyz" value="2.0e-5"/>
     <xacro:property name="body_link_izz" value="3.0e-3"/>
 
+    <xacro:property name="lidar_link_com" value="0 0 0"/>
+    <xacro:property name="lidar_link_mass" value="0.0"/>
+    <xacro:property name="lidar_link_ixx" value="0.0"/>
+    <xacro:property name="lidar_link_ixy" value="0.0"/>
+    <xacro:property name="lidar_link_ixz" value="0.0"/>
+    <xacro:property name="lidar_link_iyy" value="0.0"/>
+    <xacro:property name="lidar_link_iyz" value="0.0"/>
+    <xacro:property name="lidar_link_izz" value="0.0"/>
+
+    <xacro:property name="imu_link_com" value="0 0 0"/>
+    <xacro:property name="imu_link_mass" value="0.0"/>
+    <xacro:property name="imu_link_ixx" value="0.0"/>
+    <xacro:property name="imu_link_ixy" value="0.0"/>
+    <xacro:property name="imu_link_ixz" value="0.0"/>
+    <xacro:property name="imu_link_iyy" value="0.0"/>
+    <xacro:property name="imu_link_iyz" value="0.0"/>
+    <xacro:property name="imu_link_izz" value="0.0"/>
+
     <xacro:property name="left_wheel_com" value="0 0 0.017"/>
     <xacro:property name="left_wheel_mass" value="1.848"/>
     <xacro:property name="left_wheel_ixx" value="1.0e-3"/>
@@ -53,6 +71,24 @@
                              iyy="${chassis_link_iyy}" iyz="${chassis_link_iyz}" izz="${chassis_link_izz}"/>
     </xacro:macro>
 
+    <xacro:macro name="body_link_inertial">
+        <xacro:link_inertial xyz="${body_link_com}" mass="${body_link_mass}"
+                             ixx="${body_link_ixx}" ixy="${body_link_ixy}" ixz="${body_link_ixz}"
+                             iyy="${body_link_iyy}" iyz="${body_link_iyz}" izz="${body_link_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="lidar_link_inertial">
+        <xacro:link_inertial xyz="${lidar_link_com}" mass="${lidar_link_mass}"
+                             ixx="${lidar_link_ixx}" ixy="${lidar_link_ixy}" ixz="${lidar_link_ixz}"
+                             iyy="${lidar_link_iyy}" iyz="${lidar_link_iyz}" izz="${lidar_link_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="imu_link_inertial">
+        <xacro:link_inertial xyz="${imu_link_com}" mass="${imu_link_mass}"
+                             ixx="${imu_link_ixx}" ixy="${imu_link_ixy}" ixz="${imu_link_ixz}"
+                             iyy="${imu_link_iyy}" iyz="${imu_link_iyz}" izz="${imu_link_izz}"/>
+    </xacro:macro>
+
     <xacro:macro name="left_wheel_inertial">
         <xacro:link_inertial xyz="${left_wheel_com}" mass="${left_wheel_mass}"
                              ixx="${left_wheel_ixx}" ixy="${left_wheel_ixy}" ixz="${left_wheel_ixz}"
@@ -63,12 +99,6 @@
         <xacro:link_inertial xyz="${right_wheel_com}" mass="${right_wheel_mass}"
                              ixx="${right_wheel_ixx}" ixy="${right_wheel_ixy}" ixz="${right_wheel_ixz}"
                              iyy="${right_wheel_iyy}" iyz="${right_wheel_iyz}" izz="${right_wheel_izz}"/>
-    </xacro:macro>
-
-    <xacro:macro name="body_link_inertial">
-        <xacro:link_inertial xyz="${body_link_com}" mass="${body_link_mass}"
-                             ixx="${body_link_ixx}" ixy="${body_link_ixy}" ixz="${body_link_ixz}"
-                             iyy="${body_link_iyy}" iyz="${body_link_iyz}" izz="${body_link_izz}"/>
     </xacro:macro>
 
 </robot>
