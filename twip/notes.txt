@@ -1,2 +1,0 @@
-is there an isaacsim urdf plugin for sensors and actuators
-are there already predefined or preconfigured channels to communicate with isaacsim enabling a more seemless approach instead of defining a ros2 bridge for each sensorsim_
