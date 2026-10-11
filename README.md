@@ -5,72 +5,34 @@ reinforcement-learning policy trained in Isaac Lab keeps the robot balanced and 
 This repo has the robot description, the real-robot drivers and state estimation, the policy
 inference node, and the teleop and navigation launch and config files.
 
-Training and the Isaac Sim / Isaac Lab bridges live in the separate Twip project
-(`~/Projects/Twip`, under `scripts/isaacsim/`), not in this repo.
+Training and the Isaac Sim / Isaac Lab bridges live in a seperate package. 
+For more information, see https://github.com/UnifiedRobotics/TWIP-RL.git
 
 ## Repository structure
 
 ```
 TWIP-ROS2/
 ├── twip/                          # Main package (ament_cmake + Python library)
-│   ├── CMakeLists.txt
-│   ├── package.xml
 │   ├── config/
 │   │   ├── nav/                   # slam_toolbox, Nav2 and twist_mux parameters
-│   │   │   ├── mapper_params_online_async.yaml
-│   │   │   ├── nav2_params.yaml
-│   │   │   └── twist_mux.yaml     # /cmd_vel_joy (priority 100), /cmd_vel_nav (priority 10)
 │   │   ├── real/
-│   │   │   └── twip_real.yaml     # Parameters for tm151_node, kalman_filter, twip_policy
 │   │   ├── rviz/                  # RViz configs (rsp, nav, Isaac Sim odometry)
 │   │   └── teleop/                # Gamepad mappings for joy + teleop_twist_joy
-│   │       ├── joystick_ps4.yaml
-│   │       └── joystick_xbox.yaml
 │   ├── launch/
 │   │   ├── include/
-│   │   │   ├── rsp.launch.py          # robot_state_publisher from the xacro
-│   │   │   └── rviz_sim.launch.py     # rsp + joint_state_publisher_gui + RViz
 │   │   ├── nav2/
-│   │   │   ├── nav_bringup.launch.py  # rsp, joystick, 2D lidar, SLAM, Nav2, twist_mux, RViz (sim time)
-│   │   │   └── navigation_launch.py   # Nav2 servers + lifecycle manager
 │   │   ├── real/
-│   │   │   ├── real_robot.launch.py       # Full real-robot bringup (no navigation yet)
-│   │   │   ├── state_estimation.launch.py # TM151 IMU driver + Kalman filter
-│   │   │   └── policy.launch.py           # RL policy node
 │   │   └── teleop/
-│   │       ├── joystick.launch.py     # joy + teleop_twist_joy, or teleop_twist_keyboard
-│   │       └── teleop.launch.py       # rsp + joystick + RViz for the Isaac Sim setup
 │   ├── meshes/                    # STL meshes: body, chassis, wheel, IMU, lidar
 │   ├── scripts/                   # ROS 2 node executables
-│   │   ├── tm151_node.py
-│   │   ├── kalman_filter_node.py
-│   │   └── twip_policy_node.py
 │   ├── src/                       # Python library used by the nodes
-│   │   ├── estimation.py          # Orientation estimator + Kalman filters (numpy)
-│   │   ├── policy.py              # Runs the skrl PPO checkpoint with plain torch
-│   │   └── tm151/
-│   │       ├── protocol.py        # SYD Dynamics TM151/TM171 EasyProtocol frame parser
-│   │       └── serial_reader.py   # Background serial-reader thread
 │   ├── test/
-│   │   ├── test_estimation.py         # pytest: estimators on synthetic trajectories
-│   │   ├── test_tm151_protocol.py     # pytest: frame encode/decode, resync, bad CRC
-│   │   ├── verify_kf_parity.py        # Kalman filter port vs. original torch version
-│   │   ├── verify_policy_parity.py    # TwipPolicy vs. the original skrl policy
-│   │   └── verify_policy_node.py      # In-process check of twip_policy_node
 │   └── urdf/
-│       ├── robot.urdf.xacro       # Top-level xacro
-│       ├── robot_core.xacro       # base, chassis, body, wheels
-│       ├── sensors.xacro          # lidar_link, imu_link
-│       ├── inertial_properties.xacro
-│       └── robot.urdf             # Pre-generated URDF
-└── twip_controller/               # Earlier ament_python RL controller (Isaac Sim example style)
-    ├── package.xml
-    ├── setup.py / setup.cfg
-    ├── policy/                    # Expected location of twip_policy.pt (currently empty)
+└── twip_controller/               # Earlier ament_python RL controller
+    ├── policy/                    # location of training checkpoints twip_policy.pt
     ├── resource/
-    ├── test/                      # Standard ament lint tests (flake8, pep257, copyright)
+    ├── test/                      
     └── twip_controller/
-        └── twip_controller.py
 ```
 
 ## Packages
