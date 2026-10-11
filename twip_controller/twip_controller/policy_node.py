@@ -29,7 +29,6 @@ don't).
 
 import glob
 import os
-import time
 
 import numpy as np
 import rclpy
@@ -126,6 +125,10 @@ class TwipPolicyNode(Node):
             + ("Enabled (auto_start)." if self._enabled else "DISABLED: publishing zeros until /twip_policy/enable is called.")
         )
 
+    def _now(self) -> float:
+        """Node-clock seconds: /clock (Isaac Sim) when use_sim_time is set, wall time otherwise."""
+        return self.get_clock().now().nanoseconds * 1e-9
+
     # ------------------------------------------------------------------ inputs
 
     def _on_joint_states(self, msg: JointState):
@@ -135,15 +138,15 @@ class TwipPolicyNode(Node):
             return
         self._joint_pos = np.array([msg.position[i] for i in idx], dtype=float) * self._sign
         self._joint_vel = np.array([msg.velocity[i] for i in idx], dtype=float) * self._sign
-        self._js_rx = time.monotonic()
+        self._js_rx = self._now()
 
     def _on_cmd_vel(self, msg: Twist):
         self._cmd = (msg.linear.x, msg.angular.z)
-        self._cmd_rx = time.monotonic()
+        self._cmd_rx = self._now()
 
     def _on_enable(self, request, response):
         if request.data:
-            if self._joint_pos is None or time.monotonic() - self._js_rx > self._stale:
+            if self._joint_pos is None or self._now() - self._js_rx > self._stale:
                 response.success = False
                 response.message = "No fresh /joint_states; cannot zero wheel positions."
                 return response
@@ -165,7 +168,7 @@ class TwipPolicyNode(Node):
             self._publish(np.zeros(self._policy.action_dim))
             return
 
-        now = time.monotonic()
+        now = self._now()
         q = state.orientation
         tilt = tilt_from_quat(q.x, q.y, q.z, q.w)
         reason = None

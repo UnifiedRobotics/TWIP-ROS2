@@ -77,11 +77,24 @@ class OrientationEstimator:
     """On-line tilt estimator: initialised from the accelerometer at reset (robot assumed
     briefly stationary), then propagated by integrating the gyroscope. Yaw is unobservable
     from gravity and is whatever the gyro integration accumulates from zero.
+
+    Optional accelerometer tilt correction (Mahony complementary filter). The class defaults keep
+    it off, so the estimator stays identical to the one the policy was trained on (what
+    verify_kf_parity.py checks); state_estimator_node enables it by default. Each step the gyro rate is
+    nudged by ``tilt_kp * e`` with e = up_measured x up_estimated (both body-frame unit vectors,
+    up_measured = normalised proper acceleration), which pulls the estimated "up" toward the
+    accelerometer's with time constant ~1 / tilt_kp seconds. ``bias_ki`` additionally learns a
+    constant gyro bias from the same error. Steps whose accelerometer magnitude is more than
+    ``accel_gate`` m/s^2 away from g (accel dominated by motion, not gravity) skip the correction.
     """
 
-    def __init__(self):
+    def __init__(self, tilt_kp: float = 0.0, bias_ki: float = 0.0, accel_gate: float = 2.0):
         self.q_wb = np.array([0.0, 0.0, 0.0, 1.0])
         self.orientation_initialized = False
+        self.tilt_kp = float(tilt_kp)
+        self.bias_ki = float(bias_ki)
+        self.accel_gate = float(accel_gate)
+        self.gyro_bias = np.zeros(3)  # persists across reset(): a bias is a sensor property
 
     def reset(self) -> None:
         self.q_wb = np.array([0.0, 0.0, 0.0, 1.0])
@@ -113,7 +126,22 @@ class OrientationEstimator:
         self.q_wb = self._quat_from_two_vectors(up_b, up_w)
         self.orientation_initialized = True
 
-    def integrate_gyro(self, gyro_b: np.ndarray, dt: float) -> None:
+    def up_b(self) -> np.ndarray:
+        """Estimated world-up direction, expressed in the body frame."""
+        return quat_apply_inverse(self.q_wb, -GRAVITY_DIR_W)
+
+    def _corrected_rate(self, gyro_b: np.ndarray, accel_b: np.ndarray, dt: float) -> np.ndarray:
+        """Mahony correction of the gyro rate toward the accelerometer's tilt (see class doc)."""
+        accel_norm = float(np.linalg.norm(accel_b))
+        if abs(accel_norm - np.linalg.norm(GRAVITY_W)) > self.accel_gate or accel_norm < 1e-6:
+            return gyro_b - self.gyro_bias
+        error = np.cross(accel_b / accel_norm, self.up_b())
+        self.gyro_bias = self.gyro_bias - self.bias_ki * error * dt
+        return gyro_b - self.gyro_bias + self.tilt_kp * error
+
+    def integrate_gyro(self, gyro_b: np.ndarray, dt: float, accel_b: np.ndarray | None = None) -> None:
+        if accel_b is not None and (self.tilt_kp > 0.0 or self.bias_ki > 0.0):
+            gyro_b = self._corrected_rate(gyro_b, accel_b, dt)
         omega_norm = np.linalg.norm(gyro_b)
         half_theta = 0.5 * omega_norm * dt
         axis = gyro_b / max(omega_norm, 1e-8)
@@ -135,7 +163,7 @@ class OrientationEstimator:
         """Advance by one control step; returns gravity-compensated body-frame acceleration."""
         if not self.orientation_initialized:
             self.initialize_orientation_from_accel(accel_b)
-        self.integrate_gyro(gyro_b, dt)
+        self.integrate_gyro(gyro_b, dt, accel_b)
         return self.compensate_gravity(accel_b)
 
 

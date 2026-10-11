@@ -16,8 +16,6 @@ velocity rolls the robot backward), so /joint_states must use the sim's sign con
 (or set `wheel_sign`).
 """
 
-import time
-
 import numpy as np
 import rclpy
 from geometry_msgs.msg import TransformStamped
@@ -59,6 +57,17 @@ class StateEstimatorNode(Node):
         self.declare_parameter("process_noise_velocity", 0.05)
         self.declare_parameter("process_noise_bias", 0.001)
         self.declare_parameter("measurement_noise", 0.05)
+        # Orientation options. The defaults (every_sample + tilt_kp 0.5) gave the lowest tilt error
+        # against Isaac Sim ground truth; gyro_integration "tick" + tilt_kp 0 reproduces the
+        # estimator the current policy was trained on exactly.
+        #   gyro_integration: "tick" integrates one IMU sample per control tick (as in training),
+        #   "every_sample" integrates every /imu message with its own stamp dt.
+        #   tilt_kp / bias_ki / accel_gate: accelerometer tilt correction (0 = off), see
+        #   estimation.OrientationEstimator.
+        self.declare_parameter("gyro_integration", "every_sample")
+        self.declare_parameter("tilt_kp", 0.5)
+        self.declare_parameter("bias_ki", 0.0)
+        self.declare_parameter("accel_gate", 2.0)
         # Odometry filter extras.
         self.declare_parameter("lateral_noise", 0.1)
         self.declare_parameter("vertical_noise", 0.05)
@@ -87,7 +96,14 @@ class StateEstimatorNode(Node):
         self._pose_cov_diag = list(p("pose_covariance_diag").value)
         self._ang_var = float(p("angular_twist_variance").value)
 
-        self._orientation = OrientationEstimator()
+        self._every_sample = p("gyro_integration").value == "every_sample"
+        if p("gyro_integration").value not in ("tick", "every_sample"):
+            raise ValueError(f"gyro_integration must be 'tick' or 'every_sample', got {p('gyro_integration').value!r}")
+        self._orientation = OrientationEstimator(
+            tilt_kp=float(p("tilt_kp").value),
+            bias_ki=float(p("bias_ki").value),
+            accel_gate=float(p("accel_gate").value),
+        )
         self._policy_kf = WheelImuVelocityKalmanFilter(
             orientation=self._orientation,
             process_noise_velocity=float(p("process_noise_velocity").value),
@@ -106,10 +122,11 @@ class StateEstimatorNode(Node):
         self._q_correction = quat_from_z_angle(-self._yaw_offset)
 
         self._imu_msg = None
-        self._imu_rx = 0.0  # monotonic receive time
+        self._imu_rx = 0.0  # node-clock receive time
         self._wheel_v = None
         self._js_rx = 0.0
         self._last_stamp_sec = None
+        self._last_sample_sec = None  # every_sample mode: stamp of the last integrated /imu sample
         self._warned_missing = False
 
         self.create_subscription(Imu, p("imu_topic").value, self._on_imu, 10)
@@ -122,14 +139,36 @@ class StateEstimatorNode(Node):
         self.get_logger().info(
             f"State estimator running at {1.0 / self._nominal_dt:.0f} Hz: "
             f"{p('imu_topic').value} + {p('joint_states_topic').value} -> "
-            f"{p('body_state_topic').value}, {p('odom_topic').value}"
+            f"{p('body_state_topic').value}, {p('odom_topic').value} "
+            f"(gyro_integration={p('gyro_integration').value}, tilt_kp={self._orientation.tilt_kp}, "
+            f"bias_ki={self._orientation.bias_ki})"
         )
+
+    def _now(self) -> float:
+        """Node-clock seconds: /clock (Isaac Sim) when use_sim_time is set, wall time otherwise."""
+        return self.get_clock().now().nanoseconds * 1e-9
 
     # ------------------------------------------------------------------ inputs
 
     def _on_imu(self, msg: Imu):
         self._imu_msg = msg
-        self._imu_rx = time.monotonic()
+        self._imu_rx = self._now()
+        if self._every_sample:
+            self._integrate_sample(msg)
+
+    def _integrate_sample(self, msg: Imu):
+        """every_sample mode: advance the shared orientation by this sample, dt from stamps."""
+        stamp_sec = _stamp_to_sec(msg.header.stamp)
+        accel = np.array([msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z])
+        gyro = np.array([msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z])
+        last = self._last_sample_sec
+        self._last_sample_sec = stamp_sec
+        if not self._orientation.orientation_initialized:
+            self._orientation.initialize_orientation_from_accel(accel)
+            return
+        if last is None or stamp_sec <= last or stamp_sec - last > self._stale:
+            return  # first sample, duplicate stamp, or a gap: re-anchor without integrating
+        self._orientation.integrate_gyro(gyro, min(stamp_sec - last, self._nominal_dt), accel)
 
     def _on_joint_states(self, msg: JointState):
         try:
@@ -142,7 +181,7 @@ class StateEstimatorNode(Node):
         vel = np.array([msg.velocity[i] for i in idx], dtype=float) * self._wheel_sign
         # Same as the sim: a positive joint velocity rolls the robot backward.
         self._wheel_v = -float(vel.mean()) * self._radius
-        self._js_rx = time.monotonic()
+        self._js_rx = self._now()
 
     # ------------------------------------------------------------------ estimation tick
 
@@ -150,7 +189,7 @@ class StateEstimatorNode(Node):
         msg = self._imu_msg
         if msg is None or self._wheel_v is None:
             return
-        now = time.monotonic()
+        now = self._now()
         if now - self._imu_rx > self._stale or now - self._js_rx > self._stale:
             self._last_stamp_sec = None  # re-anchor dt once data resumes
             return
@@ -168,8 +207,14 @@ class StateEstimatorNode(Node):
         gyro = np.array([msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z])
         wheel_v = self._wheel_v
 
-        # One orientation step shared by both filters.
-        linear_acc_b = self._orientation.step_orientation(accel, gyro, dt)
+        # One orientation step shared by both filters (already integrated per sample in
+        # every_sample mode, so only gravity compensation is left).
+        if self._every_sample:
+            if not self._orientation.orientation_initialized:
+                self._orientation.initialize_orientation_from_accel(accel)
+            linear_acc_b = self._orientation.compensate_gravity(accel)
+        else:
+            linear_acc_b = self._orientation.step_orientation(accel, gyro, dt)
         v_y, v_z = self._policy_kf.kalman_update(linear_acc_b[1:3], wheel_v, dt)
         self._odom_kf.update(linear_acc_b, gyro, wheel_v, self._orientation.q_wb, dt)
 

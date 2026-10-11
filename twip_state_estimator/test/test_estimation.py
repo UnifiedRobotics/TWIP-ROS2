@@ -103,3 +103,86 @@ def test_reset_velocity_keeps_position():
     odom.x[:] = 1.0
     odom.reset_velocity()
     assert np.all(odom.x == 0.0) and np.allclose(odom.position, [1.0, 2.0, 0.0])
+
+
+# --------------------------------------------------------------------------- orientation options
+
+
+def _old_integrate_gyro(q, gyro_b, dt):
+    """The trained estimator's gyro step, copied verbatim, to pin the default behaviour."""
+    from twip_state_estimator.estimation import quat_mul
+
+    omega_norm = np.linalg.norm(gyro_b)
+    half_theta = 0.5 * omega_norm * dt
+    axis = gyro_b / max(omega_norm, 1e-8)
+    dq = np.concatenate([axis * np.sin(half_theta), [np.cos(half_theta)]])
+    q_new = quat_mul(q, dq)
+    return q_new / max(np.linalg.norm(q_new), 1e-8)
+
+
+def test_default_options_are_bit_identical_to_trained_estimator():
+    rng = np.random.default_rng(0)
+    orient = OrientationEstimator()
+    orient.step_orientation(np.array([0.3, -0.2, G]), np.zeros(3), 1 / 30)
+    q_ref = orient.q_wb.copy()
+    for _ in range(500):
+        acc, gyro = rng.normal(0, 3, 3) + [0, 0, G], rng.normal(0, 2, 3)
+        orient.step_orientation(acc, gyro, 1 / 30)
+        q_ref = _old_integrate_gyro(q_ref, gyro, 1 / 30)
+        assert np.array_equal(orient.q_wb, q_ref)
+
+
+def _stationary_with_gyro_bias(orient, bias, seconds, dt=0.01):
+    acc = np.array([0.0, 0.0, G])  # upright and still
+    for _ in range(int(seconds / dt)):
+        orient.step_orientation(acc, bias, dt)
+    return orient
+
+
+def test_tilt_correction_bounds_drift_from_gyro_bias():
+    bias = np.array([0.02, 0.0, 0.0])  # 1.1 deg/s about the lateral axis
+    drifting = _stationary_with_gyro_bias(OrientationEstimator(), bias, 60.0)
+    corrected = _stationary_with_gyro_bias(OrientationEstimator(tilt_kp=1.0), bias, 60.0)
+    assert drifting.tilt_angle() > 1.0  # ~69 deg of pure integration drift
+    assert corrected.tilt_angle() < 0.05  # bounded near bias / tilt_kp = 0.02 rad
+
+
+def test_bias_ki_learns_constant_gyro_bias():
+    bias = np.array([0.02, -0.01, 0.0])
+    orient = _stationary_with_gyro_bias(OrientationEstimator(tilt_kp=1.0, bias_ki=0.2), bias, 120.0)
+    # Roll/pitch bias is observable from gravity; yaw (about up) is not.
+    assert np.allclose(orient.gyro_bias[:2], bias[:2], atol=0.002)
+    assert orient.tilt_angle() < 0.005
+
+
+def test_correction_skipped_when_accel_is_dominated_by_motion():
+    orient = OrientationEstimator(tilt_kp=1.0, accel_gate=2.0)
+    orient.step_orientation(np.array([0.0, 0.0, G]), np.zeros(3), 0.01)
+    q0 = orient.q_wb.copy()
+    # 8 m/s^2 of forward acceleration on top of gravity: |f| - g = 2.85 > accel_gate.
+    orient.step_orientation(np.array([0.0, 8.0, G]), np.zeros(3), 0.01)
+    assert np.allclose(orient.q_wb, q0)
+
+
+def test_every_sample_integration_avoids_aliasing_of_fast_rate_content():
+    """A pitch rate with content at the 30 Hz tick rate aliases to a constant when sampled once
+    per tick (every sample lands on the same phase), so the integrated angle drifts; integrating
+    every 60 Hz sample does not."""
+    fs, f, amp, seconds = 60.0, 30.0, 2.0, 10.0
+    n = int(seconds * fs)
+    t = np.arange(n) / fs
+    rate = amp * np.cos(2 * np.pi * f * t + 0.3)
+    true_angle = amp / (2 * np.pi * f) * (np.sin(2 * np.pi * f * t[-1] + 0.3) - np.sin(0.3))
+
+    def run(step):
+        orient = OrientationEstimator()
+        orient.step_orientation(np.array([0.0, 0.0, G]), np.zeros(3), 1 / fs)
+        for k in range(0, n, step):
+            orient.integrate_gyro(np.array([rate[k], 0.0, 0.0]), step / fs)
+        q = orient.q_wb
+        return 2 * np.arctan2(q[0], q[3])  # rotation about body X
+
+    err_tick = abs(run(2) - true_angle)
+    err_sample = abs(run(1) - true_angle)
+    assert err_tick > 1.0  # drifts by > 57 deg over 10 s
+    assert err_sample < 0.2 * err_tick

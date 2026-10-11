@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>twip_isaacsim_bridge</name>
+  <version>0.0.0</version>
+  <description>Isaac Sim stand-in for the Twip hardware: spawns the robot (assets/twip.usd) and bridges it to ROS 2 through the real robot's topics (/clock, /imu, /joint_states, /point_cloud out; /joint_commands in). Runs under the Isaac Lab python (activate the env_isaaclab venv); started by `ros2 launch twip bringup.launch.py use_sim_time:=true`.</description>
+  <maintainer email="ksementilli@hotmail.ca">legion5</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

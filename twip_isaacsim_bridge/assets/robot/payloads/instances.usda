@@ -1,0 +1,204 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "URDF USD Converter v0.1.3"
+    }
+    doc = """Generated from Composed Stage of root layer /tmp/tmpayeocaia/twip.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/usdex_robot/twip.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/temp_robot/robot.usd
+
+
+Generated from Composed Stage of root layer /home/legion5/Projects/Twip/source/Twip/assets/robot/payloads/base.usd
+"""
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Scope "Instances"
+{
+    def Xform "twip_chassis_link" (
+        prepend references = @./geometries.usd@</Geometries/twip_chassis_link>
+    )
+    {
+        over "twip_chassis_link" (
+            apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/twip_chassis_link/VisualMaterials/grey>
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "grey" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "twip_chassis_link_1" (
+        prepend references = @./geometries.usd@</Geometries/twip_chassis_link>
+    )
+    {
+        over "twip_chassis_link" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
+        )
+        {
+            token physics:approximation = "convexHull"
+            token purpose = "guide"
+        }
+    }
+
+    def Xform "twip_body_link" (
+        prepend references = @./geometries.usd@</Geometries/twip_body_link>
+    )
+    {
+        over "twip_body_link" (
+            apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/twip_body_link/VisualMaterials/dark_grey>
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "dark_grey" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/dark_grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "twip_body_link_1" (
+        prepend references = @./geometries.usd@</Geometries/twip_body_link>
+    )
+    {
+        over "twip_body_link" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
+        )
+        {
+            token physics:approximation = "convexHull"
+            token purpose = "guide"
+        }
+    }
+
+    def Xform "twip_lidar_link" (
+        prepend references = @./geometries.usd@</Geometries/twip_lidar_link>
+    )
+    {
+        over "twip_lidar_link" (
+            apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/twip_lidar_link/VisualMaterials/black>
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/black>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "twip_lidar_link_1" (
+        prepend references = @./geometries.usd@</Geometries/twip_lidar_link>
+    )
+    {
+        over "twip_lidar_link" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
+        )
+        {
+            token physics:approximation = "convexHull"
+            token purpose = "guide"
+        }
+    }
+
+    def Xform "twip_imu_link" (
+        prepend references = @./geometries.usd@</Geometries/twip_imu_link>
+    )
+    {
+        over "twip_imu_link" (
+            apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/twip_imu_link/VisualMaterials/black>
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/black>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "twip_imu_link_1" (
+        prepend references = @./geometries.usd@</Geometries/twip_imu_link>
+    )
+    {
+        over "twip_imu_link" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
+        )
+        {
+            token physics:approximation = "convexHull"
+            token purpose = "guide"
+        }
+    }
+
+    def Xform "twip_wheel_link" (
+        prepend references = @./geometries.usd@</Geometries/twip_wheel_link>
+    )
+    {
+        over "twip_wheel_link" (
+            apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/twip_wheel_link/VisualMaterials/blue>
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "blue" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/blue>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "twip_wheel_link_1" (
+        prepend references = @./geometries.usd@</Geometries/twip_wheel_link>
+    )
+    {
+        over "twip_wheel_link" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
+        )
+        {
+            token physics:approximation = "convexHull"
+            token purpose = "guide"
+        }
+    }
+}
+

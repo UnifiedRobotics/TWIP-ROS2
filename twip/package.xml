@@ -29,6 +29,8 @@
   <!-- real robot (launch/real/): TM151 IMU -> state estimator -> RL policy -> /joint_commands -->
   <exec_depend>twip_state_estimator</exec_depend>
   <exec_depend>twip_controller</exec_depend>
+  <!-- simulation (use_sim_time:=true): Isaac Sim as the hardware -->
+  <exec_depend>twip_isaacsim_bridge</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

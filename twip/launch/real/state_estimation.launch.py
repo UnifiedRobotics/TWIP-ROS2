@@ -1,4 +1,8 @@
-"""TM151 IMU driver + state estimator (/imu, /joint_states -> /body_state, /odom, odom->base_link TF)."""
+"""State estimator (/imu, /joint_states -> /body_state, /odom, odom->base_link TF).
+
+Same node for the real robot and Isaac Sim; only the source of /imu and /joint_states differs
+(see bringup.launch.py).
+"""
 
 import os
 
@@ -14,27 +18,20 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     default_params = os.path.join(get_package_share_directory('twip'), 'config', 'real', 'twip_real.yaml')
 
-    params_file = LaunchConfiguration('params_file')
-    port = LaunchConfiguration('port')
-
     return LaunchDescription([
         DeclareLaunchArgument('params_file', default_value=default_params,
-                              description='Parameter file for tm151_node and state_estimator.'),
-        DeclareLaunchArgument('port', default_value='/dev/ttyACM0',
-                              description='TM151 serial port (overrides the params file).'),
+                              description='Parameter file for state_estimator.'),
+        DeclareLaunchArgument('use_sim_time', default_value='false',
+                              description='Follow /clock (Isaac Sim) instead of wall-clock time.'),
 
-        Node(
-            package='twip_state_estimator',
-            executable='tm151_node',
-            name='tm151_node',
-            output='screen',
-            parameters=[params_file, {'port': ParameterValue(port, value_type=str)}],
-        ),
         Node(
             package='twip_state_estimator',
             executable='state_estimator',
             name='state_estimator',
             output='screen',
-            parameters=[params_file],
+            parameters=[
+                LaunchConfiguration('params_file'),
+                {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)},
+            ],
         ),
     ])

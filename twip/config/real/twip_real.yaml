@@ -6,7 +6,8 @@
 #     subscribes /joint_commands as sensor_msgs/JointState (velocity in rad/s, position/effort
 #     empty). If a wheel is inverted on the hardware side, set wheel_sign to -1 for it
 #     (state_estimator and twip_policy both).
-#   * twip_policy needs a CPU torch on the ROS python (no rosdep key, no skrl needed):
+#   * twip_policy needs torch (no rosdep key, no skrl needed). policy.launch.py runs it with the
+#     first `python3` on PATH, so an activated venv with torch is used:
 #       sudo apt install python3-venv python3-pip
 #       python3 -m venv --system-site-packages ~/twip_venv
 #       ~/twip_venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -43,6 +44,14 @@ state_estimator:
     process_noise_velocity: 0.05
     process_noise_bias: 0.001
     measurement_noise: 0.05
+    # Orientation options (see twip_state_estimator/estimation.py). These settings gave the lowest
+    # tilt error against Isaac Sim ground truth (3.3 deg RMS vs 17 deg as trained). They change the
+    # policy's tilt-related observations, so retrain with the same estimator; the exact trained
+    # estimator is gyro_integration: tick, tilt_kp: 0.0.
+    gyro_integration: every_sample       # tick | every_sample (integrate every /imu message)
+    tilt_kp: 0.5                         # accelerometer tilt correction gain [1/s], 0 = off
+    bias_ki: 0.0                         # gyro bias learning gain, 0 = off
+    accel_gate: 2.0                      # skip correction when | |accel| - g | > this [m/s^2]
     # Odometry filter only.
     lateral_noise: 0.1                   # no-slip pseudo-measurement
     vertical_noise: 0.05                 # ground-contact pseudo-measurement

@@ -10,7 +10,6 @@ the workspace sourced (any Python 3.12 that has torch works):
     ~/IsaacLab/env_isaaclab/bin/python test/verify_policy_node.py
 """
 import sys
-import time
 
 import numpy as np
 import rclpy
@@ -90,7 +89,7 @@ def main():
           f"(got {np.round(sent[-1].velocity, 3)}, expected {np.round(a2 * 30.0, 3)})")
 
     # 5. Stale /cmd_vel counts as zero command.
-    node._cmd_rx = time.monotonic() - 10.0
+    node._cmd_rx = node._now() - 10.0
     node._on_joint_states(joint_state(pos=(5.5, 5.1), vel=(2.0, 1.5)))
     node._on_step(state)
     obs3 = obs2.copy()
@@ -107,7 +106,7 @@ def main():
     # 7. Stale joint states also trip it.
     node._on_joint_states(joint_state(pos=(0.0, 0.0), vel=(0.0, 0.0)))
     resp = node._on_enable(SetBool.Request(data=True), SetBool.Response())
-    node._js_rx = time.monotonic() - 5.0
+    node._js_rx = node._now() - 5.0
     node._on_step(state)
     check("stale /joint_states -> zeros and disabled", list(sent[-1].velocity) == [0.0, 0.0] and not node._enabled)
 

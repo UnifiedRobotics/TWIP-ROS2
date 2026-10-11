@@ -1,0 +1,114 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "URDF USD Converter v0.1.3"
+    }
+    defaultPrim = "twip"
+    doc = """Generated from Composed Stage of root layer /tmp/tmpayeocaia/twip.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/usdex_robot/twip.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/temp_robot/robot.usd
+"""
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+over "twip" (
+    prepend apiSchemas = ["IsaacRobotAPI"]
+)
+{
+    prepend rel isaac:physics:robotJoints = [
+        </twip/Physics/body_joint>,
+        </twip/Physics/left_wheel_joint>,
+        </twip/Physics/right_wheel_joint>,
+        </twip/Physics/lidar_joint>,
+        </twip/Physics/imu_joint>,
+    ]
+    prepend rel isaac:physics:robotLinks = [
+        </twip/Geometry/base_link/chassis_link>,
+        </twip/Geometry/base_link/chassis_link/body_link>,
+        </twip/Geometry/base_link/chassis_link/body_link/lidar_link>,
+        </twip/Geometry/base_link/chassis_link/body_link/imu_link>,
+        </twip/Geometry/base_link/chassis_link/left_wheel_link>,
+        </twip/Geometry/base_link/chassis_link/right_wheel_link>,
+    ]
+    token isaac:robotType = "Wheeled"
+
+    over "Geometry"
+    {
+        over "base_link"
+        {
+            over "chassis_link" (
+                prepend apiSchemas = ["IsaacLinkAPI"]
+            )
+            {
+                over "body_link" (
+                    prepend apiSchemas = ["IsaacLinkAPI"]
+                )
+                {
+                    over "lidar_link" (
+                        prepend apiSchemas = ["IsaacLinkAPI"]
+                    )
+                    {
+                    }
+
+                    over "imu_link" (
+                        prepend apiSchemas = ["IsaacLinkAPI"]
+                    )
+                    {
+                    }
+                }
+
+                over "left_wheel_link" (
+                    prepend apiSchemas = ["IsaacLinkAPI"]
+                )
+                {
+                }
+
+                over "right_wheel_link" (
+                    prepend apiSchemas = ["IsaacLinkAPI"]
+                )
+                {
+                }
+            }
+        }
+    }
+
+    over "Physics"
+    {
+        over "lidar_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "imu_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "body_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "left_wheel_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "right_wheel_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+    }
+}
+
