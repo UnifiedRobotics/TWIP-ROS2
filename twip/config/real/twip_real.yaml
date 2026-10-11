@@ -3,13 +3,17 @@
 # Prerequisites
 #   * URCAN_ROS publishes /joint_states (left_wheel_joint, right_wheel_joint; rad, rad/s) in the
 #     SIM sign convention -- a positive velocity on both wheels rolls the robot BACKWARD -- and
-#     subscribes /joint_cmd as twip_msgs/JointCmd (velocity in rad/s). If a wheel is inverted on
-#     the hardware side, set wheel_sign to -1 for it (kalman_filter and twip_policy both).
+#     subscribes /joint_commands as sensor_msgs/JointState (velocity in rad/s, position/effort
+#     empty). If a wheel is inverted on the hardware side, set wheel_sign to -1 for it
+#     (state_estimator and twip_policy both).
 #   * twip_policy needs a CPU torch on the ROS python (no rosdep key, no skrl needed):
 #       sudo apt install python3-venv python3-pip
 #       python3 -m venv --system-site-packages ~/twip_venv
 #       ~/twip_venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 #       source ~/twip_venv/bin/activate    # before `ros2 launch twip real_robot.launch.py`
+#   * Policy checkpoints live in twip_controller/policy/ and are installed with the package:
+#     copy the .pt there and rebuild (or build with --symlink-install). twip_policy's
+#     `checkpoint` is a file name relative to that directory.
 #
 # TM151 mounting check (imu_to_body): with the robot upright and still, `ros2 topic echo /imu`
 # must show linear_acceleration ~ (0, 0, +9.8). Tilting the top of the robot forward (toward
@@ -28,7 +32,7 @@ tm151_node:
                   0.0, 0.0, 1.0]
     gyro_calib_s: 2.0
 
-kalman_filter:
+state_estimator:
   ros__parameters:
     control_rate: 30.0                   # the rate the policy was trained at
     wheel_radius: 0.05
@@ -50,8 +54,8 @@ kalman_filter:
 
 twip_policy:
   ros__parameters:
-  # Fix the machine based path
-    checkpoint: ~/Projects/Twip/logs/skrl/twip/2026-09-04_13-15-40_ppo_torch/checkpoints/best_agent.pt
+    checkpoint: best_agent.pt            # in twip_controller/policy/
+    joint_commands_topic: /joint_commands
     action_scale: 30.0
     joint_names: [left_wheel_joint, right_wheel_joint]
     wheel_sign: [1.0, 1.0]

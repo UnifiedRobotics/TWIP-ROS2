@@ -1,9 +1,11 @@
-"""Checks twip.policy.TwipPolicy (torch only) against the skrl-based original,
+"""Checks twip_controller.policy.TwipPolicy (torch only) against the skrl-based original,
 scripts/isaacsim/include/policy.py, on random observations (including out-of-range values that
 exercise the scaler's +-5 clamp).
 
 Run with the Isaac Lab python (has torch + skrl):
     ~/IsaacLab/env_isaaclab/bin/python test/verify_policy_parity.py [checkpoint.pt]
+
+The checkpoint defaults to policy/best_agent.pt in this package's source tree.
 """
 import os
 import sys
@@ -16,12 +18,10 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.expanduser("~/Projects/Twip/scripts/isaacsim/include"))
 
 from policy import TwipPolicy as SkrlPolicy  # noqa: E402  (the original)
-from twip.twip.src.policy import TwipPolicy  # noqa: E402
+from twip_controller.policy import TwipPolicy  # noqa: E402
 
 REPO = os.path.expanduser("~/Projects/Twip")
-checkpoint = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    REPO, "logs/skrl/twip/2026-09-04_13-15-40_ppo_torch/checkpoints/best_agent.pt"
-)
+checkpoint = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "policy", "best_agent.pt")
 
 mine = TwipPolicy(checkpoint)
 ref = SkrlPolicy(

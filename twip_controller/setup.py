@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import find_packages, setup
 
 package_name = 'twip_controller'
@@ -9,12 +11,14 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        # Policy checkpoints; the node resolves its `checkpoint` parameter relative to this dir.
+        ('share/' + package_name + '/policy', glob('policy/*.pt')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='Unified Robotics',
-    maintainer_email='unified_robotics@gmail.com',
-    description='TODO: Package description',
+    maintainer='legion5',
+    maintainer_email='ksementilli@hotmail.ca',
+    description='RL policy inference for the Twip robot: /body_state + /joint_states + /cmd_vel -> /joint_commands.',
     license='TODO: License declaration',
     extras_require={
         'test': [
@@ -23,7 +27,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            "twip_controller = twip_controller.twip_controller:main"
+            'twip_policy = twip_controller.policy_node:main',
         ],
     },
 )

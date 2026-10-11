@@ -1,11 +1,11 @@
-"""Behavioural tests of twip.estimation on synthetic trajectories (numpy only).
+"""Behavioural tests of twip_state_estimator.estimation on synthetic trajectories (numpy only).
 
 The policy's filter is checked against the original torch implementation separately, in
 verify_kf_parity.py (needs the Isaac Lab python).
 """
 import numpy as np
 
-from twip.twip.src.estimation import (
+from twip_state_estimator.estimation import (
     BodyVelocityKalmanFilter,
     OrientationEstimator,
     WheelImuVelocityKalmanFilter,

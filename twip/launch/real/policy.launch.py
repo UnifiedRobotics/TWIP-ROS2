@@ -1,4 +1,4 @@
-"""RL policy node: /imu + /lin_vel + /joint_states + /cmd_vel -> /joint_cmd.
+"""RL policy node (twip_controller): /body_state + /joint_states + /cmd_vel -> /joint_commands.
 
 Needs a CPU torch on the ROS python; activate the venv described in config/real/twip_real.yaml
 before launching. Publishes zeros until enabled:
@@ -26,8 +26,8 @@ def _launch_setup(context):
         overrides['checkpoint'] = checkpoint
 
     return [Node(
-        package='twip_bringup',
-        executable='twip_policy_node.py',
+        package='twip_controller',
+        executable='twip_policy',
         name='twip_policy',
         output='screen',
         parameters=[LaunchConfiguration('params_file'), overrides],
@@ -40,7 +40,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('params_file', default_value=default_params),
         DeclareLaunchArgument('checkpoint', default_value='',
-                              description='Policy checkpoint (.pt); empty = the params file value.'),
+                              description='Policy checkpoint (.pt) file name in twip_controller/policy/ (an absolute path '
+                                          'also works); empty = the params file value.'),
         DeclareLaunchArgument('auto_start', default_value='false',
                               description='Enable the policy immediately (otherwise it publishes zeros '
                                           'until the enable service is called).'),

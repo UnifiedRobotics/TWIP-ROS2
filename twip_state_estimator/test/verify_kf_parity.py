@@ -1,4 +1,4 @@
-"""Checks twip.estimation.WheelImuVelocityKalmanFilter against the training repo's original
+"""Checks twip_state_estimator.estimation.WheelImuVelocityKalmanFilter against the training repo's original
 torch implementation on identical random sensor sequences.
 
 Two modes:
@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import twip.twip.src.estimation as est  # noqa: E402
+import twip_state_estimator.estimation as est  # noqa: E402
 
 OBS_PY = os.path.expanduser("~/Projects/Twip/source/Twip/Twip/tasks/manager_based/twip/mdp/observations.py")
 spec = importlib.util.spec_from_file_location("twip_training_observations", OBS_PY)

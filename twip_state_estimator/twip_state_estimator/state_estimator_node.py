@@ -1,15 +1,15 @@
-#!/usr/bin/env python3
-"""Kalman filter node: /imu + /joint_states -> /lin_vel (for the policy) and /odom (+ TF).
+"""State estimator node: /imu + /joint_states -> /body_state (for the policy) and /odom (+ TF).
 
 Runs at `control_rate` (30 Hz, the rate the policy was trained at) on the latest /imu sample,
 and produces two velocity estimates from one shared orientation estimate:
 
-  /lin_vel   geometry_msgs/TwistStamped in `chassis_link` (sim body frame: X lateral, Y forward,
-             Z up), linear = (0, v_y, v_z). From a numerically faithful port of the training
-             repo's WheelImuVelocityKalmanFilter -- the policy's exact observation. Stamped with
-             the /imu sample it was computed from, so the policy can pair the two exactly.
-  /odom      nav_msgs/Odometry (+ TF odom -> base_link): full 6-DoF pose and twist from the
-             extended BodyVelocityKalmanFilter (see twip/estimation.py), expressed in base_link.
+  /body_state  twip_msgs/StateEstimate in `chassis_link` (sim body frame: X lateral, Y forward,
+               Z up): linear_velocity = (0, v_y, v_z) from a numerically faithful port of the
+               training repo's WheelImuVelocityKalmanFilter, plus the gyro, proper acceleration
+               and estimated orientation of the same /imu sample (whose stamp it carries). This
+               is everything the policy needs from the body, already time-aligned.
+  /odom        nav_msgs/Odometry (+ TF odom -> base_link): full 6-DoF pose and twist from the
+               extended BodyVelocityKalmanFilter (see estimation.py), expressed in base_link.
 
 Wheel speed measurement, as in the sim: v = -mean(joint_vel) * wheel_radius (a positive joint
 velocity rolls the robot backward), so /joint_states must use the sim's sign convention
@@ -20,13 +20,14 @@ import time
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import TransformStamped, TwistStamped
+from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState
 from tf2_ros import TransformBroadcaster
+from twip_msgs.msg import StateEstimate
 
-from twip.twip.src.estimation import (
+from twip_state_estimator.estimation import (
     BodyVelocityKalmanFilter,
     OrientationEstimator,
     WheelImuVelocityKalmanFilter,
@@ -40,13 +41,13 @@ def _stamp_to_sec(stamp) -> float:
     return stamp.sec + stamp.nanosec * 1e-9
 
 
-class KalmanFilterNode(Node):
+class StateEstimatorNode(Node):
     def __init__(self):
-        super().__init__("kalman_filter")
+        super().__init__("state_estimator")
 
         self.declare_parameter("imu_topic", "/imu")
         self.declare_parameter("joint_states_topic", "/joint_states")
-        self.declare_parameter("lin_vel_topic", "/lin_vel")
+        self.declare_parameter("body_state_topic", "/body_state")
         self.declare_parameter("odom_topic", "/odom")
         self.declare_parameter("control_rate", 30.0)
         self.declare_parameter("stale_timeout", 0.2)
@@ -113,15 +114,15 @@ class KalmanFilterNode(Node):
 
         self.create_subscription(Imu, p("imu_topic").value, self._on_imu, 10)
         self.create_subscription(JointState, p("joint_states_topic").value, self._on_joint_states, 10)
-        self._lin_vel_pub = self.create_publisher(TwistStamped, p("lin_vel_topic").value, 10)
+        self._body_state_pub = self.create_publisher(StateEstimate, p("body_state_topic").value, 10)
         self._odom_pub = self.create_publisher(Odometry, p("odom_topic").value, 10)
         self._tf = TransformBroadcaster(self) if self._publish_tf else None
 
         self.create_timer(self._nominal_dt, self._tick)
         self.get_logger().info(
-            f"Kalman filter running at {1.0 / self._nominal_dt:.0f} Hz: "
+            f"State estimator running at {1.0 / self._nominal_dt:.0f} Hz: "
             f"{p('imu_topic').value} + {p('joint_states_topic').value} -> "
-            f"{p('lin_vel_topic').value}, {p('odom_topic').value}"
+            f"{p('body_state_topic').value}, {p('odom_topic').value}"
         )
 
     # ------------------------------------------------------------------ inputs
@@ -172,7 +173,7 @@ class KalmanFilterNode(Node):
         v_y, v_z = self._policy_kf.kalman_update(linear_acc_b[1:3], wheel_v, dt)
         self._odom_kf.update(linear_acc_b, gyro, wheel_v, self._orientation.q_wb, dt)
 
-        self._publish_lin_vel(msg.header.stamp, gyro, v_y, v_z)
+        self._publish_body_state(msg.header.stamp, gyro, accel, v_y, v_z)
         self._publish_odom(msg.header.stamp, gyro)
 
         if self._orientation.tilt_angle() > self._fall_limit:
@@ -185,14 +186,21 @@ class KalmanFilterNode(Node):
 
     # ------------------------------------------------------------------ outputs
 
-    def _publish_lin_vel(self, stamp, gyro, v_y, v_z):
-        out = TwistStamped()
+    def _publish_body_state(self, stamp, gyro, accel, v_y, v_z):
+        out = StateEstimate()
         out.header.stamp = stamp
         out.header.frame_id = self._chassis_frame
-        out.twist.linear.y = float(v_y)
-        out.twist.linear.z = float(v_z)
-        out.twist.angular.x, out.twist.angular.y, out.twist.angular.z = map(float, gyro)
-        self._lin_vel_pub.publish(out)
+        out.linear_velocity.y = float(v_y)
+        out.linear_velocity.z = float(v_z)
+        out.angular_velocity.x, out.angular_velocity.y, out.angular_velocity.z = map(float, gyro)
+        out.linear_acceleration.x, out.linear_acceleration.y, out.linear_acceleration.z = map(float, accel)
+        (
+            out.orientation.x,
+            out.orientation.y,
+            out.orientation.z,
+            out.orientation.w,
+        ) = map(float, self._orientation.q_wb)
+        self._body_state_pub.publish(out)
 
     def _publish_odom(self, stamp, gyro):
         q_base = quat_mul(self._orientation.q_wb, self._q_correction)
@@ -246,7 +254,7 @@ class KalmanFilterNode(Node):
 
 def main():
     rclpy.init()
-    node = KalmanFilterNode()
+    node = StateEstimatorNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

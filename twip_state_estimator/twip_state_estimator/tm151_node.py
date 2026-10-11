@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Publishes the SYD TM151 IMU as sensor_msgs/Imu on /imu, in the Twip sim's body frame.
 
 Angular velocity is the raw gyro (rad/s); linear acceleration is the raw accelerometer
@@ -20,8 +19,8 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
 
-from twip.twip.src.tm151.protocol import CMD_RAW_SENSOR, GRAVITY_MS2
-from twip.twip.src.tm151.serial_reader import SerialReader
+from twip_state_estimator.tm151.protocol import CMD_RAW_SENSOR, GRAVITY_MS2
+from twip_state_estimator.tm151.serial_reader import SerialReader
 
 
 class Tm151Node(Node):

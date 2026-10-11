@@ -3,8 +3,8 @@ robot_state_publisher. No navigation yet (twist_mux keeps its /cmd_vel_nav input
 for later).
 
     gamepad -> joy_node -> /joy -> teleop_twist_joy -> /cmd_vel_joy -> twist_mux -> /cmd_vel -> policy
-    TM151 -> /imu -> kalman_filter -> /lin_vel, /odom          URCAN_ROS -> /joint_states
-    policy -> /joint_cmd -> URCAN_ROS
+    TM151 -> tm151_node -> /imu -> state_estimator -> /body_state, /odom   URCAN_ROS -> /joint_states
+    /body_state + /joint_states + /cmd_vel -> twip_policy -> /joint_commands -> URCAN_ROS
 
 URCAN_ROS (CAN <-> ROS for the wheels) is NOT started here. The policy publishes zeros until
 enabled: ros2 service call /twip_policy/enable std_srvs/srv/SetBool "{data: true}"
@@ -45,6 +45,9 @@ def generate_launch_description():
         DeclareLaunchArgument('port', default_value='/dev/ttyACM0', description='TM151 serial port.'),
         DeclareLaunchArgument('gamepad', default_value='ps4', choices=['ps4', 'xbox']),
         DeclareLaunchArgument('use_keyboard', default_value='false'),
+        DeclareLaunchArgument('checkpoint', default_value='',
+                              description='Policy checkpoint file name in twip_controller/policy/; '
+                                          'empty = the params file value.'),
         DeclareLaunchArgument('auto_start', default_value='false',
                               description='Enable the policy immediately instead of waiting for the enable service.'),
 
@@ -52,7 +55,8 @@ def generate_launch_description():
         include('launch', 'real', 'state_estimation.launch.py',
                 params_file=params_file, port=LaunchConfiguration('port')),
         include('launch', 'real', 'policy.launch.py',
-                params_file=params_file, auto_start=LaunchConfiguration('auto_start')),
+                params_file=params_file, auto_start=LaunchConfiguration('auto_start'),
+                checkpoint=LaunchConfiguration('checkpoint')),
         include('launch', 'teleop', 'joystick.launch.py',
                 gamepad=LaunchConfiguration('gamepad'),
                 use_keyboard=LaunchConfiguration('use_keyboard'),

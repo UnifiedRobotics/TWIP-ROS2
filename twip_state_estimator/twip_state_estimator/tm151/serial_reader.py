@@ -8,7 +8,7 @@ import time
 
 import serial
 
-from twip.twip.src.tm151.protocol import FrameParser, build_request_frame, decode_object
+from twip_state_estimator.tm151.protocol import FrameParser, build_request_frame, decode_object
 
 
 class SerialReader(threading.Thread):

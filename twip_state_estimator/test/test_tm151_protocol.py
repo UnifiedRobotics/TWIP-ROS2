@@ -1,7 +1,7 @@
 """TM151 frame encode/decode round trip, resync after garbage and bad-CRC frames."""
 import struct
 
-from twip.twip.src.tm151.protocol import (
+from twip_state_estimator.tm151.protocol import (
     CMD_RAW_SENSOR,
     CMD_REQUEST,
     FrameParser,
