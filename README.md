@@ -13,33 +13,9 @@ For more information, see https://github.com/UnifiedRobotics/TWIP-RL.git
 ```
 TWIP-ROS2/
 ├── twip/                          # Robot description, launch files, configuration
-│   ├── config/
-│   │   ├── nav/                   # slam_toolbox, Nav2 and twist_mux parameters
-│   │   ├── real/                  # twip_real.yaml: tm151_node, state_estimator, twip_policy params
-│   │   ├── rviz/                  # RViz configs (rsp, nav, Isaac Sim odometry)
-│   │   └── teleop/                # Gamepad mappings for joy + teleop_twist_joy
-│   ├── launch/
-│   │   ├── include/               # robot_state_publisher, RViz model viewer
-│   │   ├── nav2/                  # SLAM + Nav2 bringup
-│   │   ├── real/                  # real_robot, state_estimation, policy
-│   │   └── teleop/                # joystick / keyboard teleop
-│   ├── meshes/                    # STL meshes: body, chassis, wheel, IMU, lidar
-│   └── urdf/
 ├── twip_msgs/                     # Custom messages
-│   └── msg/StateEstimate.msg
 ├── twip_state_estimator/          # Sensor integration: TM151 driver + Kalman filter
-│   ├── test/
-│   └── twip_state_estimator/
-│       ├── estimation.py          # Orientation estimator + Kalman filters (numpy)
-│       ├── state_estimator_node.py
-│       ├── tm151_node.py
-│       └── tm151/                 # TM151 EasyProtocol parser + serial reader
 └── twip_controller/               # RL policy inference
-    ├── policy/                    # Training checkpoints (.pt), installed with the package
-    ├── test/
-    └── twip_controller/
-        ├── policy.py              # Runs the skrl PPO checkpoint with plain torch
-        └── policy_node.py
 ```
 
 ## Packages
@@ -59,7 +35,7 @@ Bringup for the robot. It has no nodes of its own.
 
 ### `twip_msgs`
 
-Holds `StateEstimate`, the time-aligned body state the estimator gives the policy:
+Holds `StateEstimate`, the time-synced body state estimator given to the policy:
 
 ```
 std_msgs/Header header                      # stamp = source /imu sample, frame_id = chassis_link
@@ -136,16 +112,15 @@ past `fall_limit_deg` or if `/joint_states` goes stale.
 gamepad → joy_node → /joy → teleop_node → /cmd_vel_joy ─┐
                        navigation (/odom) → /cmd_vel_nav ─┴→ twist_mux → /cmd_vel ──────┐
 TM151 → tm151_node → /imu ───────┐                                                       │
-URCAN_ROS → /joint_states ───────┴→ state_estimator → /odom (+TF) → navigation           │
+ROS2_CAN_Node → /joint_states ───────┴→ state_estimator → /odom (+TF) → navigation       │
           │                                         → /body_state ───────────────────────┤
-          └→ /joint_states ───────────────────────────────────────────────────────────────┤
+          └→ /joint_states ──────────────────────────────────────────────────────────────┤
                                                                                           ▼
-URCAN_ROS ← /joint_commands ←──────────────────────────────────────────────── twip_policy
+ROS2_CAN_Node ← /joint_commands ←──────────────────────────────────────────────── twip_policy
 ```
 
-`URCAN_ROS`, the CAN ↔ ROS bridge for the wheel motors, is a separate custom node and is
-**not** started by these launch files. It must publish `/joint_states` and subscribe to
-`/joint_commands`.
+`ROS2_CAN_Node`, the CAN ↔ ROS bridge for the wheel motors, is a separate custom node that can be found at :
+https://github.com/UnifiedRobotics/ROS2_CAN_Node.git
 
 ## Usage
 
