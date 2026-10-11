@@ -72,15 +72,11 @@ Visualization Manager:
           Show Axes: false
           Show Trail: false
           Value: true
-        left_hip:
+        body_link:
           Alpha: 1
           Show Axes: false
           Show Trail: false
           Value: true
-        world:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
       Mass Properties:
         Inertia: false
         Mass: false
@@ -98,9 +94,7 @@ Visualization Manager:
         All Enabled: true
         base_link:
           Value: true
-        left_hip:
-          Value: true
-        world:
+        body_link:
           Value: true
       Marker Scale: 0.5
       Name: TF
@@ -108,16 +102,15 @@ Visualization Manager:
       Show Axes: true
       Show Names: false
       Tree:
-        world:
-          base_link:
-            left_hip:
-              {}
+        base_link:
+          body_link:
+            {}
       Update Interval: 0
       Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
-    Fixed Frame: world
+    Fixed Frame: base_link
     Frame Rate: 30
   Name: root
   Tools:

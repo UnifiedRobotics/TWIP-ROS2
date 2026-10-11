@@ -26,7 +26,7 @@
     <!-- ***************************************** Base ******************************************* -->
     <!-- ****************************************************************************************** -->
 
-    <link name="world"/>
+    <link name="base_link"/>
 
     <link name="chassis_link">
         <visual>
@@ -46,9 +46,9 @@
     </link>
 
     <joint name="chassis_joint" type="fixed">
-        <parent link="world"/>
+        <parent link="base_link"/>
         <child link="chassis_link"/>
-        <origin xyz="0 0 0.05" rpy="0 0 0"/>
+        <origin xyz="0 0 0.05" rpy="0 0 ${pi/2}"/>
     </joint>
 
     <link name="body_link">

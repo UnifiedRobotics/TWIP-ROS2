@@ -1,0 +1,60 @@
+# Parameters for the real-robot stack (launch/real/). Keys are per node name.
+#
+# Prerequisites
+#   * URCAN_ROS publishes /joint_states (left_wheel_joint, right_wheel_joint; rad, rad/s) in the
+#     SIM sign convention -- a positive velocity on both wheels rolls the robot BACKWARD -- and
+#     subscribes /joint_cmd as twip_msgs/JointCmd (velocity in rad/s). If a wheel is inverted on
+#     the hardware side, set wheel_sign to -1 for it (kalman_filter and twip_policy both).
+#   * twip_policy needs a CPU torch on the ROS python (no rosdep key, no skrl needed):
+#       sudo apt install python3-venv python3-pip
+#       python3 -m venv --system-site-packages ~/twip_venv
+#       ~/twip_venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+#       source ~/twip_venv/bin/activate    # before `ros2 launch twip real_robot.launch.py`
+#
+# TM151 mounting check (imu_to_body): with the robot upright and still, `ros2 topic echo /imu`
+# must show linear_acceleration ~ (0, 0, +9.8). Tilting the top of the robot forward (toward
+# its driving direction, +Y) must give a POSITIVE angular_velocity.x, the sim's sign. Adjust
+# imu_to_body (row-major rotation, sensor frame -> body frame: X lateral, Y forward, Z up)
+# until both hold. Keep the robot still for gyro_calib_s seconds at startup.
+
+tm151_node:
+  ros__parameters:
+    port: /dev/ttyACM0
+    baud: 115200
+    poll_hz: 100.0          # 0 = rely on the device's own streaming output profile
+    frame_id: imu_link
+    imu_to_body: [1.0, 0.0, 0.0,
+                  0.0, 1.0, 0.0,
+                  0.0, 0.0, 1.0]
+    gyro_calib_s: 2.0
+
+kalman_filter:
+  ros__parameters:
+    control_rate: 30.0                   # the rate the policy was trained at
+    wheel_radius: 0.05
+    joint_names: [left_wheel_joint, right_wheel_joint]
+    wheel_sign: [1.0, 1.0]
+    fall_limit_deg: 40.0
+    # Policy filter: the values the policy was trained with. Do not change without retraining.
+    process_noise_velocity: 0.05
+    process_noise_bias: 0.001
+    measurement_noise: 0.05
+    # Odometry filter only.
+    lateral_noise: 0.1                   # no-slip pseudo-measurement
+    vertical_noise: 0.05                 # ground-contact pseudo-measurement
+    chassis_yaw_offset: 1.5707963267948966   # must match chassis_joint rpy yaw in urdf/robot_core.xacro
+    odom_frame: odom
+    base_frame: base_link
+    chassis_frame: chassis_link
+    publish_tf: true
+
+twip_policy:
+  ros__parameters:
+  # Fix the machine based path
+    checkpoint: ~/Projects/Twip/logs/skrl/twip/2026-09-04_13-15-40_ppo_torch/checkpoints/best_agent.pt
+    action_scale: 30.0
+    joint_names: [left_wheel_joint, right_wheel_joint]
+    wheel_sign: [1.0, 1.0]
+    cmd_vel_timeout: 0.5
+    fall_limit_deg: 40.0
+    auto_start: false

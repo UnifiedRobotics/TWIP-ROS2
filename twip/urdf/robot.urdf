@@ -77,7 +77,7 @@
   <!-- ****************************************************************************************** -->
   <!-- ***************************************** Base ******************************************* -->
   <!-- ****************************************************************************************** -->
-  <link name="world"/>
+  <link name="base_link"/>
   <link name="chassis_link">
     <visual>
       <origin xyz="0 0 0"/>
@@ -99,7 +99,7 @@
     </inertial>
   </link>
   <joint name="chassis_joint" type="fixed">
-    <parent link="world"/>
+    <parent link="base_link"/>
     <child link="chassis_link"/>
     <origin rpy="0 0 0" xyz="0 0 0.05"/>
   </joint>
