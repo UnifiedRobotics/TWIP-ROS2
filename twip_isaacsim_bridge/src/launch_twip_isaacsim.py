@@ -66,6 +66,7 @@ from rtx_lidar_bridge import RtxLidarBridge
 
 from imu_bridge import ImuPublisher
 from joint_command_bridge import JointCommandSubscriber
+from ground_plane import add_ground_plane
 from physx_properties import apply_twip_physx_properties
 from reset_bridge import ResetBridge
 from robot_respawn import RobotRespawner
@@ -83,10 +84,22 @@ if assets_root_path is None:
     simulation_app.close()
     sys.exit()
 
-# Background environment provides the floor the robot stands on and the lidar scans.
-environment_usd = cfg.get("environment", {}).get("usd", "")
+# Background environment (walls/obstacles for the lidar) and/or a flat ground plane with the
+# training scene's contact material.
+env_cfg = cfg.get("environment", {})
+environment_usd = env_cfg.get("usd", "")
 if environment_usd:
     stage_utils.add_reference_to_stage(assets_root_path + environment_usd, "/background")
+    simulation_app.update()
+ground_cfg = env_cfg.get("ground_plane", {})
+if ground_cfg.get("enabled", False):
+    add_ground_plane(
+        stage_utils.get_current_stage(backend="usd"),
+        static_friction=float(ground_cfg.get("static_friction", 0.5)),
+        dynamic_friction=float(ground_cfg.get("dynamic_friction", 0.5)),
+        restitution=float(ground_cfg.get("restitution", 0.0)),
+        z=float(ground_cfg.get("z", 0.0)),
+    )
     simulation_app.update()
 
 # Spawn the robot from this package's own copy of the USD.
@@ -117,6 +130,14 @@ lidar.create()
 # The ROS-side state_estimator owns /odom + odom -> base_link TF, exactly as on the real robot.
 # publish_odom=True adds simulator ground truth for debugging; keep its odom/TF topics separate
 # (e.g. ground_truth/odom, ground_truth/tf) so they don't clash with the estimator's.
+# Physics runs every loop iteration; only every RENDER_EVERY-th step renders (the viewport and
+# the RTX lidar run on rendered frames, so they don't need the physics rate). When steps are
+# skipped, the OmniGraph bridges must tick on physics steps instead of rendered frames.
+PHYSICS_DT = float(cfg.get("physics_dt", 1.0 / 60.0))
+RENDER_HZ = float(cfg.get("render_hz", 0.0))
+RENDER_EVERY = max(1, round(1.0 / (PHYSICS_DT * RENDER_HZ))) if RENDER_HZ > 0 else 1
+GRAPH_TRIGGER = "physics" if RENDER_EVERY > 1 else "render"
+
 jsb_cfg = cfg.get("joint_state_bridge", {})
 articulation_root_path = f"{robot_prim_path}/{robot_cfg['articulation_root_path']}"
 joint_state_bridge = JointStateBridge(
@@ -127,16 +148,16 @@ joint_state_bridge = JointStateBridge(
     odom_topic=jsb_cfg.get("odom_topic", "ground_truth/odom"),
     tf_topic=jsb_cfg.get("tf_topic", "ground_truth/tf"),
     publish_odom=jsb_cfg.get("publish_odom", False),
+    trigger=GRAPH_TRIGGER,
 )
 joint_state_bridge.create()
 
 # Publishes /clock so the ROS 2 nodes (all launched with use_sim_time:=true) run on sim time.
-clock_bridge = ClockBridge()
+clock_bridge = ClockBridge(trigger=GRAPH_TRIGGER)
 clock_bridge.create()
 
 # Uses SimulationContext instead of SimulationManager.setup_simulation(), since the latter
 # was replaced above and no longer has that method.
-PHYSICS_DT = float(cfg.get("physics_dt", 1.0 / 60.0))
 sim_context = core_api.SimulationContext(
     physics_dt=PHYSICS_DT, rendering_dt=PHYSICS_DT, backend="torch", device="cpu"
 )
@@ -197,6 +218,8 @@ reset_bridge = ResetBridge(
     settle_s=float(respawn_cfg.get("settle_s", 0.2)),
     rearm_timeout_s=float(respawn_cfg.get("rearm_timeout_s", 1.0)),
 )
+print(f"[INFO] Physics at {1.0 / PHYSICS_DT:.0f} Hz, rendering every {RENDER_EVERY} step(s) "
+      f"({1.0 / (PHYSICS_DT * RENDER_EVERY):.0f} Hz); bridge graphs tick on {GRAPH_TRIGGER}")
 print(f"[INFO] Respawn service on {respawn_cfg.get('service', '/twip_sim/reset')} "
       f"(automatic after a fall: {bool(respawn_cfg.get('auto', True))})")
 
@@ -210,7 +233,10 @@ try:
         if not reset_bridge.step():
             wheel_drive.set_velocity_targets(joint_cmd.velocities())
 
-        simulation_app.update()
+        if step_count % RENDER_EVERY == 0:
+            simulation_app.update()  # physics step + render (viewport, RTX lidar)
+        else:
+            sim_context.step(render=False)
 
         # Updated once per physics step, matching the training-time Imu sensor's
         # finite-difference window.

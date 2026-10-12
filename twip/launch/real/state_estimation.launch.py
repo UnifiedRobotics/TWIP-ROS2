@@ -9,10 +9,25 @@ import os
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+
+def _launch_setup(context):
+    overrides = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
+    # An empty control_rate keeps the params-file value.
+    control_rate = LaunchConfiguration('control_rate').perform(context)
+    if control_rate:
+        overrides['control_rate'] = float(control_rate)
+    return [Node(
+        package='twip_state_estimator',
+        executable='state_estimator',
+        name='state_estimator',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file'), overrides],
+    )]
 
 
 def generate_launch_description():
@@ -23,15 +38,8 @@ def generate_launch_description():
                               description='Parameter file for state_estimator.'),
         DeclareLaunchArgument('use_sim_time', default_value='false',
                               description='Follow /clock (Isaac Sim) instead of wall-clock time.'),
-
-        Node(
-            package='twip_state_estimator',
-            executable='state_estimator',
-            name='state_estimator',
-            output='screen',
-            parameters=[
-                LaunchConfiguration('params_file'),
-                {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)},
-            ],
-        ),
+        DeclareLaunchArgument('control_rate', default_value='',
+                              description='Control loop rate [Hz]; must match the policy checkpoint. '
+                                          'Empty = the params file value.'),
+        OpaqueFunction(function=_launch_setup),
     ])

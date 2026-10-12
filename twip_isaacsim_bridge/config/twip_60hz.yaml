@@ -1,0 +1,73 @@
+# Isaac Sim as the Twip's hardware at 120 Hz physics, for a policy trained at 60 Hz control
+# (sim dt 1/120, decimation 2). Use with:
+#   ros2 launch twip bringup.launch.py use_sim_time:=true control_rate:=60 \
+#     sim_config:=$(ros2 pkg prefix twip_isaacsim_bridge)/share/twip_isaacsim_bridge/config/twip_60hz.yaml
+isaacsim:
+  physics_dt: 0.008333333333333333   # 120 Hz; the IMU and /joint_states publish every physics step
+  # Rendering rate (viewport and RTX lidar, which only needs its ~10 Hz tick_rate). Physics still
+  # runs every step; rendering only every round(1 / (physics_dt * render_hz)) steps keeps the sim
+  # near real time. 0 = render every physics step.
+  render_hz: 10.0   # measured 1.28x real time headless (30 Hz: 0.89x); raise for a smoother viewport
+
+  environment:
+    # Background environment (walls/obstacles) for the lidar to see and SLAM/Nav2 to map.
+    # Relative to Isaac Sim's assets root; "" spawns no environment (then enable ground_plane).
+    usd: /Isaac/Environments/Simple_Warehouse/full_warehouse.usd
+    # Flat collision plane with the Isaac Lab training ground's material (friction 0.5/0.5,
+    # restitution 0). Use it with usd: "" for a training-like scene.
+    ground_plane:
+      enabled: false
+      static_friction: 0.5
+      dynamic_friction: 0.5
+      restitution: 0.0
+
+  robot:
+    # Relative to this package's root (assets/ is a copy of the Twip-RL robot USD).
+    usd_path: assets/twip.usd
+    prim_path: /World/Robot
+    # Paths below are relative to prim_path itself (the robot root).
+    articulation_root_path: Geometry/base_link/chassis_link
+    root_link_name: chassis_link
+    imu_link_name: imu_link
+    lidar_mount_relative_path: Geometry/base_link/chassis_link/body_link/lidar_link
+
+  lidar:
+    config: Example_Rotary
+    elevation_range_deg: [0, 90.0]
+    elevation_step_deg: 5.0
+    tick_rate: 10.0
+    frame_id: lidar_link
+    debug_vis: true
+    translation_offset: [0.0, 0.0, 0.1]
+
+  imu:
+    topic: /imu
+    frame_id: imu_link
+
+  joint_state_bridge:
+    joint_states_topic: joint_states
+    # twip_state_estimator publishes /odom + TF, as on the real robot. true adds simulator ground
+    # truth (nav_msgs/Odometry + odom->base_link) on the separate topics below, for debugging.
+    publish_odom: false
+    odom_topic: ground_truth/odom
+    tf_topic: ground_truth/tf
+    base_frame_id: base_link
+    odom_frame_id: odom
+
+  joint_commands:
+    topic: /joint_commands
+    timeout: 0.5          # seconds without a command -> wheels commanded to zero
+
+  respawn:
+    # Respawn upright at the spawn pose: automatically after a real fall (ground-truth tilt above
+    # fall_tilt_deg for fall_hold_s), or on demand via `ros2 service call /twip_sim/reset
+    # std_srvs/srv/Trigger`. The robot is held upright while the state estimator is reset and
+    # the policy re-enabled, then released.
+    auto: true
+    fall_tilt_deg: 40.0
+    fall_hold_s: 1.0
+    service: /twip_sim/reset
+    estimator_reset_service: /state_estimator/reset
+    policy_enable_service: /twip_policy/enable
+    settle_s: 0.2          # hold after the estimator reset, before enabling the policy
+    rearm_timeout_s: 1.0   # max wait for each service before moving on

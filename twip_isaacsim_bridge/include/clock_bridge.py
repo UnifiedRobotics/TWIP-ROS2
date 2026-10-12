@@ -10,24 +10,42 @@ already enabled.
 
 import omni.graph.core as og
 
+# OmniGraph node that drives a bridge graph: "render" ticks once per app update (rendered
+# frame), "physics" once per physics step -- needed when physics runs faster than rendering.
+TICK_NODES = {
+    "render": ("omni.graph.action.OnPlaybackTick", "outputs:tick"),
+    "physics": ("isaacsim.core.nodes.OnPhysicsStep", "outputs:step"),
+}
+
+
+def graph_spec(graph_path: str, trigger: str) -> dict:
+    """og.Controller.edit graph settings. Physics-step graphs must compute on demand: Isaac Sim
+    only fires OnPhysicsStep in on-demand graphs, then evaluates them once per physics step."""
+    spec = {"graph_path": graph_path, "evaluator_name": "execution"}
+    if trigger == "physics":
+        spec["pipeline_stage"] = og.GraphPipelineStage.GRAPH_PIPELINE_STAGE_ONDEMAND
+    return spec
+
 
 class ClockBridge:
-    def __init__(self, *, topic_name: str = "clock", graph_path: str = "/Graph/ROS_ClockBridge"):
+    def __init__(self, *, topic_name: str = "clock", graph_path: str = "/Graph/ROS_ClockBridge", trigger: str = "render"):
         self.topic_name = topic_name
         self.graph_path = graph_path
+        self.trigger = trigger
+        self.tick_type, self.tick_out = TICK_NODES[trigger]
 
     def create(self) -> None:
         """Author the OmniGraph. Safe to call once; re-running would create a second graph."""
         keys = og.Controller.Keys
 
         nodes = [
-            ("OnPlaybackTick", "omni.graph.action.OnPlaybackTick"),
+            ("Tick", self.tick_type),
             ("Context", "isaacsim.ros2.bridge.ROS2Context"),
             ("ReadSimTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
             ("PublishClock", "isaacsim.ros2.bridge.ROS2PublishClock"),
         ]
         connections = [
-            ("OnPlaybackTick.outputs:tick", "PublishClock.inputs:execIn"),
+            (f"Tick.{self.tick_out}", "PublishClock.inputs:execIn"),
             ("Context.outputs:context", "PublishClock.inputs:context"),
             ("ReadSimTime.outputs:simulationTime", "PublishClock.inputs:timeStamp"),
         ]
@@ -36,7 +54,7 @@ class ClockBridge:
         ]
 
         og.Controller.edit(
-            {"graph_path": self.graph_path, "evaluator_name": "execution"},
+            graph_spec(self.graph_path, self.trigger),
             {keys.CREATE_NODES: nodes, keys.CONNECT: connections, keys.SET_VALUES: values},
         )
 

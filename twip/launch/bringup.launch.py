@@ -81,6 +81,9 @@ def generate_launch_description():
         DeclareLaunchArgument('auto_start', default_value=use_sim_time,
                               description='Enable the policy immediately instead of waiting for the enable '
                                           'service (default: true in sim, false on the real robot).'),
+        DeclareLaunchArgument('control_rate', default_value='',
+                              description='Control loop rate [Hz] (state_estimator); must match the policy '
+                                          'checkpoint. Empty = the params file value.'),
         DeclareLaunchArgument('headless', default_value='false', description='Isaac Sim without a viewport.'),
         DeclareLaunchArgument('sim_config', default_value=os.path.join(sim_pkg, 'config', 'twip.yaml'),
                               description='Isaac Sim bridge config (twip_isaacsim_bridge/config/twip.yaml).'),
@@ -98,7 +101,8 @@ def generate_launch_description():
         # Shared stack.
         include(os.path.join(pkg, 'launch', 'include', 'rsp.launch.py'), use_sim_time=use_sim_time),
         include(os.path.join(pkg, 'launch', 'real', 'state_estimation.launch.py'),
-                params_file=params_file, use_sim_time=use_sim_time),
+                params_file=params_file, use_sim_time=use_sim_time,
+                control_rate=LaunchConfiguration('control_rate')),
         include(os.path.join(pkg, 'launch', 'real', 'policy.launch.py'),
                 params_file=params_file, use_sim_time=use_sim_time,
                 auto_start=LaunchConfiguration('auto_start'), checkpoint=LaunchConfiguration('checkpoint')),

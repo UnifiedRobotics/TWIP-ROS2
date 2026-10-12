@@ -29,12 +29,14 @@ don't).
 
 import glob
 import os
+import time
 
 import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool
 from twip_msgs.msg import StateEstimate
@@ -47,6 +49,15 @@ except ImportError as exc:  # torch missing on the ROS python
         "`python3 -m venv --system-site-packages ~/twip_venv`, `pip install torch --index-url "
         "https://download.pytorch.org/whl/cpu`, and activate it before launching."
     ) from exc
+
+import torch  # noqa: E402  (available once the import above succeeded)
+
+# One intra-op thread: the network is tiny (~35 us per step), and the default thread pool only
+# competes with the estimator / simulator for CPU, which shows up as timing jitter.
+torch.set_num_threads(1)
+
+# Newest-sample-only QoS for the high-rate inputs (best effort also accepts reliable publishers).
+SENSOR_QOS = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST, depth=1)
 
 _DEFAULT_CHECKPOINT = "best_agent.pt"
 
@@ -114,10 +125,12 @@ class TwipPolicyNode(Node):
         self._cmd = (0.0, 0.0)
         self._cmd_rx = 0.0
 
-        self.create_subscription(JointState, p("joint_states_topic").value, self._on_joint_states, 10)
+        self.create_subscription(JointState, p("joint_states_topic").value, self._on_joint_states, SENSOR_QOS)
         self.create_subscription(Twist, p("cmd_vel_topic").value, self._on_cmd_vel, 1)
-        self.create_subscription(StateEstimate, p("body_state_topic").value, self._on_step, 10)
-        self._pub = self.create_publisher(JointState, p("joint_commands_topic").value, 10)
+        self.create_subscription(StateEstimate, p("body_state_topic").value, self._on_step, SENSOR_QOS)
+        self._pub = self.create_publisher(JointState, p("joint_commands_topic").value, 1)
+        self._last_step_stamp = None
+        self._period = None  # control period, measured from /body_states stamps
         self.create_service(SetBool, "~/enable", self._on_enable)
 
         self.get_logger().info(
@@ -164,6 +177,21 @@ class TwipPolicyNode(Node):
     # ------------------------------------------------------------------ control step
 
     def _on_step(self, state: StateEstimate):
+        t_start = time.perf_counter()
+        stamp = state.header.stamp.sec + state.header.stamp.nanosec * 1e-9
+        if self._last_step_stamp is not None and stamp > self._last_step_stamp:
+            dt = stamp - self._last_step_stamp
+            self._period = dt if self._period is None else 0.95 * self._period + 0.05 * dt
+        self._last_step_stamp = stamp
+        self._step(state)
+        elapsed = time.perf_counter() - t_start
+        if self._period is not None and elapsed > 0.2 * self._period:
+            self.get_logger().warn(
+                f"Policy step took {elapsed * 1e3:.1f} ms, over 20% of the {self._period * 1e3:.1f} ms control period",
+                throttle_duration_sec=5.0,
+            )
+
+    def _step(self, state: StateEstimate):
         if not self._enabled:
             self._publish(np.zeros(self._policy.action_dim))
             return

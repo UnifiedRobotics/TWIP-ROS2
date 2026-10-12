@@ -16,6 +16,8 @@ already enabled.
 import omni.graph.core as og
 import usdrt.Sdf
 
+from clock_bridge import TICK_NODES, graph_spec
+
 
 class JointStateBridge:
     """Creates an OmniGraph publishing /joint_states, and optionally odom -> base_link TF and
@@ -33,6 +35,7 @@ class JointStateBridge:
         tf_topic: str = "tf",
         publish_odom: bool = True,
         graph_path: str = "/Graph/ROS_JointStateBridge",
+        trigger: str = "render",
     ):
         self.articulation_root_path = articulation_root_path
         self.base_frame_id = base_frame_id
@@ -42,20 +45,22 @@ class JointStateBridge:
         self.tf_topic = tf_topic
         self.publish_odom = publish_odom
         self.graph_path = graph_path
+        self.trigger = trigger
+        self.tick_type, self.tick_out = TICK_NODES[trigger]
 
     def create(self) -> None:
         """Author the OmniGraph. Safe to call once; re-running would create a second graph."""
         keys = og.Controller.Keys
 
         nodes = [
-            ("OnPlaybackTick", "omni.graph.action.OnPlaybackTick"),
+            ("Tick", self.tick_type),
             ("Context", "isaacsim.ros2.bridge.ROS2Context"),
             ("ReadSimTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
             ("ReadJointState", "isaacsim.sensors.physics.IsaacReadJointState"),
             ("PublishJointState", "isaacsim.ros2.bridge.ROS2PublishJointState"),
         ]
         connections = [
-            ("OnPlaybackTick.outputs:tick", "ReadJointState.inputs:execIn"),
+            (f"Tick.{self.tick_out}", "ReadJointState.inputs:execIn"),
             ("ReadJointState.outputs:execOut", "PublishJointState.inputs:execIn"),
             ("ReadJointState.outputs:jointNames", "PublishJointState.inputs:jointNames"),
             ("ReadJointState.outputs:jointPositions", "PublishJointState.inputs:jointPositions"),
@@ -78,7 +83,7 @@ class JointStateBridge:
                 ("TFOdomToRobot", "isaacsim.ros2.bridge.ROS2PublishRawTransformTree"),
             ]
             connections += [
-                ("OnPlaybackTick.outputs:tick", "ComputeOdometry.inputs:execIn"),
+                (f"Tick.{self.tick_out}", "ComputeOdometry.inputs:execIn"),
                 ("ComputeOdometry.outputs:execOut", "PublishOdometry.inputs:execIn"),
                 ("ComputeOdometry.outputs:execOut", "TFOdomToRobot.inputs:execIn"),
                 ("ComputeOdometry.outputs:position", "PublishOdometry.inputs:position"),
@@ -103,7 +108,7 @@ class JointStateBridge:
             ]
 
         og.Controller.edit(
-            {"graph_path": self.graph_path, "evaluator_name": "execution"},
+            graph_spec(self.graph_path, self.trigger),
             {keys.CREATE_NODES: nodes, keys.CONNECT: connections, keys.SET_VALUES: values},
         )
 

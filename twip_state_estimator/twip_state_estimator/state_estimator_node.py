@@ -21,6 +21,7 @@ import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Imu, JointState
 from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
@@ -36,6 +37,14 @@ from twip_state_estimator.estimation import (
 )
 
 
+# Newest-sample-only QoS for the high-rate inputs: a queued, older sample is never wanted, and
+# best effort also accepts reliable publishers.
+SENSOR_QOS = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST, depth=1)
+
+# Tolerance when deciding whether an IMU stamp has reached the next control tick.
+_TICK_EPS = 1e-4
+
+
 def _stamp_to_sec(stamp) -> float:
     return stamp.sec + stamp.nanosec * 1e-9
 
@@ -49,6 +58,10 @@ class StateEstimatorNode(Node):
         self.declare_parameter("body_state_topic", "/body_states")
         self.declare_parameter("odom_topic", "/odom")
         self.declare_parameter("control_rate", 30.0)
+        # "imu": run each control tick inside the /imu callback, on the first sample at or after
+        # each 1/control_rate boundary (lowest latency). "timer": a separate timer picks up the
+        # latest sample (adds up to one tick of delay).
+        self.declare_parameter("trigger", "imu")
         self.declare_parameter("stale_timeout", 0.2)
         self.declare_parameter("wheel_radius", 0.05)
         self.declare_parameter("joint_names", ["left_wheel_joint", "right_wheel_joint"])
@@ -130,19 +143,26 @@ class StateEstimatorNode(Node):
         self._last_sample_sec = None  # every_sample mode: stamp of the last integrated /imu sample
         self._warned_missing = False
 
-        self.create_subscription(Imu, p("imu_topic").value, self._on_imu, 10)
-        self.create_subscription(JointState, p("joint_states_topic").value, self._on_joint_states, 10)
-        self._body_state_pub = self.create_publisher(StateEstimate, p("body_state_topic").value, 10)
-        self._odom_pub = self.create_publisher(Odometry, p("odom_topic").value, 10)
+        self.create_subscription(Imu, p("imu_topic").value, self._on_imu, SENSOR_QOS)
+        self.create_subscription(JointState, p("joint_states_topic").value, self._on_joint_states, SENSOR_QOS)
+        self._body_state_pub = self.create_publisher(StateEstimate, p("body_state_topic").value, 1)
+        self._odom_pub = self.create_publisher(Odometry, p("odom_topic").value, 1)
         self._tf = TransformBroadcaster(self) if self._publish_tf else None
         self.create_service(Trigger, "~/reset", self._on_reset)
 
-        self.create_timer(self._nominal_dt, self._tick)
+        trigger = p("trigger").value
+        if trigger not in ("imu", "timer"):
+            raise ValueError(f"trigger must be 'imu' or 'timer', got {trigger!r}")
+        self._imu_trigger = trigger == "imu"
+        self._next_tick_sec = None  # imu trigger: stamp of the next control tick
+        self._last_imu_sec = None
+        if not self._imu_trigger:
+            self.create_timer(self._nominal_dt, self._tick)
         self.get_logger().info(
             f"State estimator running at {1.0 / self._nominal_dt:.0f} Hz: "
             f"{p('imu_topic').value} + {p('joint_states_topic').value} -> "
             f"{p('body_state_topic').value}, {p('odom_topic').value} "
-            f"(gyro_integration={p('gyro_integration').value}, tilt_kp={self._orientation.tilt_kp}, "
+            f"(trigger={trigger}, gyro_integration={p('gyro_integration').value}, tilt_kp={self._orientation.tilt_kp}, "
             f"bias_ki={self._orientation.bias_ki})"
         )
 
@@ -170,6 +190,20 @@ class StateEstimatorNode(Node):
         self._imu_rx = self._now()
         if self._every_sample:
             self._integrate_sample(msg)
+        if self._imu_trigger:
+            self._maybe_tick(_stamp_to_sec(msg.header.stamp))
+
+    def _maybe_tick(self, stamp_sec: float):
+        """imu trigger: run a control tick on the first sample at or after each tick boundary."""
+        last, self._last_imu_sec = self._last_imu_sec, stamp_sec
+        if self._next_tick_sec is None or last is None or stamp_sec - last > self._stale:
+            self._last_stamp_sec = None  # first sample or a gap: re-anchor the tick grid and dt
+            self._next_tick_sec = stamp_sec
+        if stamp_sec + _TICK_EPS < self._next_tick_sec:
+            return
+        while self._next_tick_sec <= stamp_sec + _TICK_EPS:
+            self._next_tick_sec += self._nominal_dt
+        self._tick()
 
     def _integrate_sample(self, msg: Imu):
         """every_sample mode: advance the shared orientation by this sample, dt from stamps."""
@@ -201,6 +235,7 @@ class StateEstimatorNode(Node):
     # ------------------------------------------------------------------ estimation tick
 
     def _tick(self):
+        """One control step on the newest /imu sample (from the timer, or from _maybe_tick)."""
         msg = self._imu_msg
         if msg is None or self._wheel_v is None:
             return

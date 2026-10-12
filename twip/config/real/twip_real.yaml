@@ -36,6 +36,7 @@ tm151_node:
 state_estimator:
   ros__parameters:
     control_rate: 30.0                   # the rate the policy was trained at
+    trigger: imu                         # imu: tick in the /imu callback (lowest latency) | timer
     wheel_radius: 0.05
     joint_names: [left_wheel_joint, right_wheel_joint]
     wheel_sign: [1.0, 1.0]

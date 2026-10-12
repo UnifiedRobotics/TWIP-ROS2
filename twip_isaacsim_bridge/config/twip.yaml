@@ -1,11 +1,22 @@
 # Config schema for src/launch_twip_isaacsim.py (Isaac Sim as the Twip's hardware).
 isaacsim:
   physics_dt: 0.016666666666666666   # 60 Hz; the IMU and /joint_states publish every physics step
+  # Rendering rate (viewport and RTX lidar, which only needs its ~10 Hz tick_rate). Physics still
+  # runs every step; rendering only every round(1 / (physics_dt * render_hz)) steps keeps the sim
+  # near real time. 0 = render every physics step.
+  render_hz: 30.0
 
   environment:
     # Background environment (walls/obstacles) for the lidar to see and SLAM/Nav2 to map.
-    # Relative to Isaac Sim's assets root; "" spawns nothing extra (just a bare ground plane).
+    # Relative to Isaac Sim's assets root; "" spawns no environment (then enable ground_plane).
     usd: /Isaac/Environments/Simple_Warehouse/full_warehouse.usd
+    # Flat collision plane with the Isaac Lab training ground's material (friction 0.5/0.5,
+    # restitution 0). Use it with usd: "" for a training-like scene.
+    ground_plane:
+      enabled: false
+      static_friction: 0.5
+      dynamic_friction: 0.5
+      restitution: 0.0
 
   robot:
     # Relative to this package's root (assets/ is a copy of the Twip-RL robot USD).

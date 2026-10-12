@@ -181,6 +181,53 @@ node gets `use_sim_time`, so in sim the whole stack runs on Isaac Sim's `/clock`
 `auto_start` defaults to `use_sim_time`. In Isaac Sim the policy balances from the first step.
 On the real robot it waits for the enable service.
 
+## Latency and control rate
+
+Policy inference (~35 µs) and an estimator tick (~120 µs) are negligible. Latency comes from
+how the loop is wired, so it's kept short like this:
+- `state_estimator` runs each control tick **inside the `/imu` callback**
+  (`trigger: imu`): on the first sample at or after each 1/`control_rate` boundary, and
+  publishes right away. `trigger: timer` is the old behavior.
+- The high-rate topics (`/imu`, `/joint_states`, `/body_states`, `/joint_commands`) use
+  depth 1 with best-effort subscriptions, so a stale queued sample is never processed.
+- `twip_policy` runs torch on one thread and warns when a step uses more than 20% of the
+  control period.
+- In sim, physics runs every step but rendering (viewport, RTX lidar) runs only at `render_hz`.
+  The OmniGraph `/clock` and `/joint_states` bridges then tick on physics steps, in on-demand
+  graphs.
+
+Measured in Isaac Sim on an i9-14900HX / RTX 4060 Laptop:
+
+| | 60 Hz physics, 30 Hz control (`twip.yaml`) | 120 Hz physics, 60 Hz control (`twip_60hz.yaml`) |
+|---|---|---|
+| IMU → `/body_states` (median) | 0.7 ms (was ~6 ms) | 0.6 ms |
+| `/body_states` → `/joint_commands` (median) | 0.7 ms | 0.6 ms |
+| Sim real-time factor | 1.53× (render 30 Hz) | 1.28× (render 10 Hz), 0.89× at 30 Hz |
+
+Measure your own setup, sim or real robot, with
+`python3 twip_isaacsim_bridge/tools/measure_latency.py --seconds 20`.
+
+**Running at 60 Hz control** needs a checkpoint trained at 60 Hz (see *Training
+recommendations*):
+
+```bash
+ros2 launch twip bringup.launch.py use_sim_time:=true control_rate:=60 \
+  sim_config:=$(ros2 pkg prefix twip_isaacsim_bridge)/share/twip_isaacsim_bridge/config/twip_60hz.yaml
+```
+
+On the real robot, pass `control_rate:=60`. The sensors also need to keep up:
+- **TM151:** stream at ≥120 Hz. 120 Hz uses about half of the 115200-baud link, since a
+  raw-sensor frame is 49 B. Prefer the device's own output stream (`poll_hz: 0`) over
+  request polling.
+- **Wheel feedback:** ≥60 Hz from the CAN node.
+- If timing jitter shows up on the robot's computer, try `rmw_cyclonedds_cpp` or
+  `rmw_zenoh_cpp`, CPU pinning, or a PREEMPT_RT kernel, before porting the nodes to C++.
+
+**Sim vs. hardware delay.** The sim checks for a new command right before each physics step.
+A command that arrives about 1 ms after the IMU sample therefore takes effect one physics
+step later (8–17 ms). On hardware, the motor gets it about 1–2 ms after the IMU sample. The
+sim is pessimistic by up to one step, which is another reason to train with randomized delay.
+
 ## Data flow
 
 ```
@@ -233,3 +280,97 @@ venv, checkpoint location, and the IMU mounting check.
   `lidar_2d.launch.py` doesn't exist in this repo.
 - The ament flake8 and pep257 lint tests fail on the existing code style (double quotes, lines
   over 99 characters, docstring format).
+
+## Training recommendations (TWIP-RL)
+
+These are changes to make in the TWIP-RL training setup so the policy holds up in this ROS 2
+stack and on hardware. They come from testing the checkpoint
+`2026-09-04_13-15-40_ppo_torch/best_agent.pt` in Isaac Sim through this stack.
+
+### Must fix
+
+1. **Train with latency.** This is the main cause of the jitter seen outside Isaac Lab.
+   - Randomize an action delay per episode, 0–3 physics steps (0–50 ms): buffer actions and
+     apply each one *k* steps late.
+   - Also delay observations by 0–1 physics step.
+   - Feed the last 2–3 actions into the observation instead of just one, so the policy can
+     infer the delay.
+   - *Evidence:* in a synchronous loop in the raw sim, 1 step (17 ms) of delay made the
+     actions 15× jumpier. 2 steps reproduced this ROS stack's jitter exactly (action change
+     per step 0.38 vs 0.016 with no delay). Real hardware (IMU, estimator tick, CAN) will have
+     at least this much.
+2. **Penalize jerky actions.**
+   - Add an action-rate penalty (‖aₜ − aₜ₋₁‖²) and possibly a wheel-acceleration penalty.
+   - *Evidence:* even in Isaac Lab, the actions change sign on 6% of steps, and with delay
+     that rose to 35–66%. The sign flipping drives both the fragility and the gyro aliasing
+     that made the tilt estimate drift.
+3. **Use the deployed estimator in training.**
+   - Port the `state_estimator` defaults to TWIP-RL's `ImuOrientationEstimator`: gyro
+     integration every physics step (`gyro_integration: every_sample`), accelerometer tilt
+     correction (`tilt_kp: 0.5`, `accel_gate: 2.0`).
+   - Then update `verify_kf_parity.py` to match.
+   - *Evidence:* the trained estimator drifted to 17° RMS tilt error and caused false falls.
+     With these options it's 2.3°, but the policy has never seen those observations.
+4. **Retrain on the current robot model.**
+   - The checkpoint was trained on an older `twip.usd`: the IMU path was
+     `Geometry/world/...`, now it's `Geometry/base_link/...`.
+   - Train on the same USD as `twip_isaacsim_bridge/assets/`, and keep the two copies in sync.
+
+### Should fix
+
+5. **Make the IMU realistic.**
+   - Training noise is ±0.001, far below a real TM151.
+   - Add realistic gyro and accel noise, a per-episode gyro bias plus a slow random walk,
+     small scale errors, and a ±1–2° mounting misalignment.
+   - A trained-in bias also lets `bias_ki` be tuned.
+6. **Randomize the estimator's starting point.**
+   - The first accelerometer sample can include motion: one sim run started 7° off from
+     1.2 m/s² of acceleration.
+   - Start episodes with small initial tilts and velocities, and initialize the estimator
+     from a noisy sample.
+7. **Fix the wheel-position observation.** `joint_pos` is absolute and grows without bound
+   while driving (2 m ≈ 40 rad), which is out of distribution after long drives. Drop it, use
+   `sin`/`cos`, or reset it per episode the way `twip_policy` zeroes it at enable time.
+8. **Handle `v_z`.** The vertical velocity is integrated open-loop and drifts: mean 0.64 m/s
+   in Isaac Lab, 2.5–3.3 m/s in the ROS runs. Remove it from the observation, clamp it, or
+   give it a ground-contact pseudo-measurement.
+9. **Match command ranges and how commands change.**
+   - This checkpoint trained on forward ±0.8 m/s and yaw ±2.0 rad/s, but PS4 turbo asks for
+     1.0 m/s. Either widen training to ±1.0 or cap the teleop scale in
+     `config/teleop/joystick_*.yaml`.
+   - Joystick commands change continuously. Resample faster than every 10 s and add smooth
+     ramps.
+   - Keep a share of standing commands.
+10. **Widen the domain randomization.**
+    - Mass and center-of-mass offset, wheel radius (the estimator assumes 0.05 m), and floor
+      friction (training uses 0.5; real floors vary).
+    - The motor: damping, effort limit (6 N·m), and a first-order response lag.
+11. **Train recovery, not just balance.**
+    - Keep random pushes on throughout training (play removes them).
+    - Start some episodes tilted or moving.
+    - Terminate on *true* tilt of 40°, matching `twip_policy`'s runtime fall check.
+
+### Nice to have
+
+12. **Match sensor rates.** The sim IMU runs at 60 Hz and the TM151 at 100 Hz. A 1/120 s
+    physics step would bring training closer to the hardware rate. The tilt correction
+    already reduces sensitivity to the rate.
+13. **Acceptance tests before deploying a new checkpoint.**
+    - A synchronous in-process sim loop with 0, 1 and 2 physics steps of injected action
+      delay should stay smooth at 2 steps.
+    - `twip_isaacsim_bridge/tools/closed_loop_eval.py` against this stack: no false falls,
+      low tilt error, and the robot follows driving commands.
+    - `twip_state_estimator/tools/replay_estimator.py` on a bag from
+      `record_ground_truth.sh`, to check estimator accuracy.
+14. **Measure the real robot's delay** (IMU → estimator → policy → CAN → motor) and set the
+    training delay range to cover it with margin.
+
+### Control rate
+
+15. **Train at the deployed control rate.**
+    - For 60 Hz: sim dt 1/120, decimation 2, estimator dt 1/60.
+    - Rescale PPO so horizons stay the same in seconds: `discount_factor` 0.99 → ~0.995,
+      `gae_lambda` 0.95 → ~0.975, `rollouts` 32 → ~64. Keep episode, command and push
+      timings in seconds.
+    - Isaac Lab ran at the same ~305k env-steps/s at 30 and 100 Hz control here, so a 60 Hz
+      run costs about 2× the steps of a 30 Hz one (the last 23-min run → ~45 min).

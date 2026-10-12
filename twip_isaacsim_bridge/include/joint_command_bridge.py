@@ -23,6 +23,7 @@ class JointCommandSubscriber:
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
+        from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
         from sensor_msgs.msg import JointState
 
         self._joint_names = list(joint_names)
@@ -39,8 +40,10 @@ class JointCommandSubscriber:
         class _Subscriber(Node):
             def __init__(self) -> None:
                 super().__init__("twip_isaacsim_joint_command_bridge")
-                # depth 1: only the latest command matters.
-                self.create_subscription(JointState, topic, self._on_cmd, 1)
+                # Only the latest command matters: depth 1, best effort (also accepts reliable
+                # publishers), like the ROS-side nodes' sensor inputs.
+                qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST, depth=1)
+                self.create_subscription(JointState, topic, self._on_cmd, qos)
 
             def _on_cmd(self, msg: JointState) -> None:
                 try:
