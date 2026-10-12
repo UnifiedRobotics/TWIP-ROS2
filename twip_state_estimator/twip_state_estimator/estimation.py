@@ -282,6 +282,11 @@ class BodyVelocityKalmanFilter:
         self.x[:] = 0.0
         self.P = np.eye(self.NUM_STATES)
 
+    def reset(self) -> None:
+        """Full reset, including the dead-reckoned position (odom back to the origin)."""
+        self.reset_velocity()
+        self.position = np.zeros(3)
+
     @property
     def velocity_b(self) -> np.ndarray:
         return self.x[0:3]

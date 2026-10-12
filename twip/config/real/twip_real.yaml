@@ -12,9 +12,9 @@
 #       python3 -m venv --system-site-packages ~/twip_venv
 #       ~/twip_venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 #       source ~/twip_venv/bin/activate    # before `ros2 launch twip real_robot.launch.py`
-#   * Policy checkpoints live in twip_controller/policy/ and are installed with the package:
-#     copy the .pt there and rebuild (or build with --symlink-install). twip_policy's
-#     `checkpoint` is a file name relative to that directory.
+#   * Policy checkpoints live in twip_controller/policy/ (a .pt file or a whole training run
+#     folder) and are installed with the package, so rebuild twip_controller after adding one.
+#     twip_policy's `checkpoint` is a path relative to that directory.
 #
 # TM151 mounting check (imu_to_body): with the robot upright and still, `ros2 topic echo /imu`
 # must show linear_acceleration ~ (0, 0, +9.8). Tilting the top of the robot forward (toward
@@ -63,7 +63,7 @@ state_estimator:
 
 twip_policy:
   ros__parameters:
-    checkpoint: best_agent.pt            # in twip_controller/policy/
+    checkpoint: 2026-09-04_13-15-40_ppo_torch/checkpoints/best_agent.pt   # relative to twip_controller/policy/
     joint_commands_topic: /joint_commands
     action_scale: 30.0
     joint_names: [left_wheel_joint, right_wheel_joint]

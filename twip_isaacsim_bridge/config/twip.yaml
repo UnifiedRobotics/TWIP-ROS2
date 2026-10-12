@@ -43,3 +43,17 @@ isaacsim:
   joint_commands:
     topic: /joint_commands
     timeout: 0.5          # seconds without a command -> wheels commanded to zero
+
+  respawn:
+    # Respawn upright at the spawn pose: automatically after a real fall (ground-truth tilt above
+    # fall_tilt_deg for fall_hold_s), or on demand via `ros2 service call /twip_sim/reset
+    # std_srvs/srv/Trigger`. The robot is held upright while the state estimator is reset and
+    # the policy re-enabled, then released.
+    auto: true
+    fall_tilt_deg: 40.0
+    fall_hold_s: 1.0
+    service: /twip_sim/reset
+    estimator_reset_service: /state_estimator/reset
+    policy_enable_service: /twip_policy/enable
+    settle_s: 0.2          # hold after the estimator reset, before enabling the policy
+    rearm_timeout_s: 1.0   # max wait for each service before moving on

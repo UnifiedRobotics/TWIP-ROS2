@@ -32,6 +32,11 @@ class WheelDrive:
         self.robot.set_dof_max_efforts(max_effort, dof_indices=self._dof_indices)
         self.robot.set_dof_max_velocities(max_velocity, dof_indices=self._dof_indices)
 
+    @property
+    def dof_indices(self):
+        """DOF indices of [left_wheel_joint, right_wheel_joint] in the articulation."""
+        return self._dof_indices
+
     def get_joint_state(self):
         """Returns (positions, velocities) as numpy arrays for [left_wheel_joint,
         right_wheel_joint], matching mdp.joint_pos/mdp.joint_vel's observation order.

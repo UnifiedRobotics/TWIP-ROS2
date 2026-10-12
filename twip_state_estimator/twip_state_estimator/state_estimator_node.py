@@ -1,9 +1,9 @@
-"""State estimator node: /imu + /joint_states -> /body_state (for the policy) and /odom (+ TF).
+"""State estimator node: /imu + /joint_states -> /body_states (for the policy) and /odom (+ TF).
 
 Runs at `control_rate` (30 Hz, the rate the policy was trained at) on the latest /imu sample,
 and produces two velocity estimates from one shared orientation estimate:
 
-  /body_state  twip_msgs/StateEstimate in `chassis_link` (sim body frame: X lateral, Y forward,
+  /body_states  twip_msgs/StateEstimate in `chassis_link` (sim body frame: X lateral, Y forward,
                Z up): linear_velocity = (0, v_y, v_z) from a numerically faithful port of the
                training repo's WheelImuVelocityKalmanFilter, plus the gyro, proper acceleration
                and estimated orientation of the same /imu sample (whose stamp it carries). This
@@ -22,6 +22,7 @@ from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState
+from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
 from twip_msgs.msg import StateEstimate
 
@@ -45,7 +46,7 @@ class StateEstimatorNode(Node):
 
         self.declare_parameter("imu_topic", "/imu")
         self.declare_parameter("joint_states_topic", "/joint_states")
-        self.declare_parameter("body_state_topic", "/body_state")
+        self.declare_parameter("body_state_topic", "/body_states")
         self.declare_parameter("odom_topic", "/odom")
         self.declare_parameter("control_rate", 30.0)
         self.declare_parameter("stale_timeout", 0.2)
@@ -134,6 +135,7 @@ class StateEstimatorNode(Node):
         self._body_state_pub = self.create_publisher(StateEstimate, p("body_state_topic").value, 10)
         self._odom_pub = self.create_publisher(Odometry, p("odom_topic").value, 10)
         self._tf = TransformBroadcaster(self) if self._publish_tf else None
+        self.create_service(Trigger, "~/reset", self._on_reset)
 
         self.create_timer(self._nominal_dt, self._tick)
         self.get_logger().info(
@@ -143,6 +145,19 @@ class StateEstimatorNode(Node):
             f"(gyro_integration={p('gyro_integration').value}, tilt_kp={self._orientation.tilt_kp}, "
             f"bias_ki={self._orientation.bias_ki})"
         )
+
+    def _on_reset(self, request, response):
+        """Re-initialise everything: orientation from the next accelerometer sample, velocity
+        filters, and /odom back to the origin (e.g. after Isaac Sim respawns the robot, or after
+        the real robot is picked up and set down)."""
+        self._policy_kf.reset()  # also resets the shared orientation estimator
+        self._odom_kf.reset()
+        self._last_stamp_sec = None
+        self._last_sample_sec = None
+        response.success = True
+        response.message = "State estimate and odometry reset."
+        self.get_logger().info(response.message)
+        return response
 
     def _now(self) -> float:
         """Node-clock seconds: /clock (Isaac Sim) when use_sim_time is set, wall time otherwise."""

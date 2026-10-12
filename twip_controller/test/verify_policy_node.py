@@ -1,4 +1,4 @@
-"""In-process check of twip_controller/policy_node.py: observation assembly from /body_state,
+"""In-process check of twip_controller/policy_node.py: observation assembly from /body_states,
 wheel-position offset, action scaling, cmd_vel timeout, and the safety trips -- compared against an
 independent computation with twip_controller.policy.TwipPolicy.
 

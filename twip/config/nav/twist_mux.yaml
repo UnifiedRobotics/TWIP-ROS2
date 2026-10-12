@@ -1,5 +1,8 @@
 twist_mux:
   ros__parameters:
+    # Jazzy's twist_mux defaults to TwistStamped; everything around it (teleop_twist_joy,
+    # teleop_twist_keyboard, twip_policy's /cmd_vel) uses plain geometry_msgs/Twist.
+    use_stamped: false
     topics:
       joystick:
         topic: "/cmd_vel_joy"

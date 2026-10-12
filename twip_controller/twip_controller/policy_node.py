@@ -5,14 +5,14 @@ Same observation as the sim (scripts/isaacsim/src/launch_twip_isaacsim.py), in t
     ang_vel_b(3)  lin_acc_b(3)  [v_y, v_z](2)  [0, cmd_vel.linear.x, cmd_vel.angular.z](3)
     joint_pos(2)  joint_vel(2)  last_action(2)
 
-  * ang_vel_b, lin_acc_b, v_y, v_z : /body_state (twip_msgs/StateEstimate from twip_state_estimator:
+  * ang_vel_b, lin_acc_b, v_y, v_z : /body_states (twip_msgs/StateEstimate from twip_state_estimator:
                                      gyro, proper acceleration and Kalman-filtered velocity of one
                                      IMU sample, sim body frame)
   * command                        : /cmd_vel from twist_mux
   * joint state                    : /joint_states, [left_wheel_joint, right_wheel_joint]
   * last_action                    : the raw (unscaled) previous policy output
 
-One policy step runs per /body_state message, i.e. once per estimator tick (30 Hz). Output is
+One policy step runs per /body_states message, i.e. once per estimator tick (30 Hz). Output is
 sensor_msgs/JointState on /joint_commands with velocity = action * action_scale [rad/s]
 (position/effort left empty); the hardware node turns it into wheel commands.
 
@@ -80,7 +80,7 @@ class TwipPolicyNode(Node):
         self.declare_parameter("action_scale", 30.0)
         self.declare_parameter("joint_names", ["left_wheel_joint", "right_wheel_joint"])
         self.declare_parameter("wheel_sign", [1.0, 1.0])
-        self.declare_parameter("body_state_topic", "/body_state")
+        self.declare_parameter("body_state_topic", "/body_states")
         self.declare_parameter("joint_states_topic", "/joint_states")
         self.declare_parameter("cmd_vel_topic", "/cmd_vel")
         self.declare_parameter("joint_commands_topic", "/joint_commands")

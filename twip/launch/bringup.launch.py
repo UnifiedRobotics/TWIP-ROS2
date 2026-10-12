@@ -9,8 +9,8 @@
 Identical in both modes (all on sim time when use_sim_time:=true):
 
     gamepad -> joy_node -> teleop_twist_joy -> /cmd_vel_joy -> twist_mux -> /cmd_vel
-    /imu + /joint_states -> state_estimator -> /body_state, /odom (+TF)
-    /body_state + /joint_states + /cmd_vel -> twip_policy -> /joint_commands
+    /imu + /joint_states -> state_estimator -> /body_states, /odom (+TF)
+    /body_states + /joint_states + /cmd_vel -> twip_policy -> /joint_commands
     robot_state_publisher (URDF + TF)
 
 The policy publishes zeros until enabled (auto_start defaults to use_sim_time, so in Isaac Sim

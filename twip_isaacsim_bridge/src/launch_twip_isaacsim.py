@@ -8,6 +8,8 @@ bridged to ROS 2 through the same topics the real robot uses:
                 /joint_states   wheel joint state (= URCAN_ROS)
                 /point_cloud    RTX lidar (and/or /scan for 2D lidar configs)
     subscribes  /joint_commands wheel velocity targets [rad/s] (= URCAN_ROS)
+    service     /twip_sim/reset respawn the robot upright at its spawn pose (also automatic
+                                after a real fall; see reset_bridge.py)
 
 Nothing else runs here: state estimation (twip_state_estimator), the RL policy
 (twip_controller), teleop and odometry are the regular ROS 2 nodes, identical for sim and
@@ -65,6 +67,8 @@ from rtx_lidar_bridge import RtxLidarBridge
 from imu_bridge import ImuPublisher
 from joint_command_bridge import JointCommandSubscriber
 from physx_properties import apply_twip_physx_properties
+from reset_bridge import ResetBridge
+from robot_respawn import RobotRespawner
 from twip_imu import TwipImu
 from wheel_drive import WHEEL_JOINT_NAMES, WheelDrive
 
@@ -175,13 +179,36 @@ joint_cmd = JointCommandSubscriber(
 )
 print(f"[INFO] Wheel velocity targets from sensor_msgs/JointState on {cmd_cfg.get('topic', '/joint_commands')}")
 
+respawn_cfg = cfg.get("respawn", {})
+respawner = RobotRespawner(
+    wheel_drive,
+    twip_imu,
+    PHYSICS_DT,
+    fall_tilt_deg=float(respawn_cfg.get("fall_tilt_deg", 40.0)),
+    fall_hold_s=float(respawn_cfg.get("fall_hold_s", 1.0)),
+)
+reset_bridge = ResetBridge(
+    respawner,
+    PHYSICS_DT,
+    auto=bool(respawn_cfg.get("auto", True)),
+    service=respawn_cfg.get("service", "/twip_sim/reset"),
+    estimator_reset_service=respawn_cfg.get("estimator_reset_service", "/state_estimator/reset"),
+    policy_enable_service=respawn_cfg.get("policy_enable_service", "/twip_policy/enable"),
+    settle_s=float(respawn_cfg.get("settle_s", 0.2)),
+    rearm_timeout_s=float(respawn_cfg.get("rearm_timeout_s", 1.0)),
+)
+print(f"[INFO] Respawn service on {respawn_cfg.get('service', '/twip_sim/reset')} "
+      f"(automatic after a fall: {bool(respawn_cfg.get('auto', True))})")
+
 step_count = 0
 try:
     while simulation_app.is_running():
         # Hardware loop, one physics step per iteration: apply the latest wheel command, step,
         # then publish the IMU sample (the OmniGraph bridges publish /clock and /joint_states).
         joint_cmd.spin()
-        wheel_drive.set_velocity_targets(joint_cmd.velocities())
+        # While a respawn holds the robot upright, the held state replaces the wheel command.
+        if not reset_bridge.step():
+            wheel_drive.set_velocity_targets(joint_cmd.velocities())
 
         simulation_app.update()
 
@@ -197,6 +224,7 @@ except KeyboardInterrupt:
     pass
 finally:
     joint_cmd.close()
+    reset_bridge.close()
     imu_pub.close()
 
 # Cleanup and shutdown.

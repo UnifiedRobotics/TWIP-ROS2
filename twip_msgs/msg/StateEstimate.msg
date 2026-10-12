@@ -1,4 +1,4 @@
-# Body state of the Twip, published by twip_state_estimator on /body_state and consumed by the
+# Body state of the Twip, published by twip_state_estimator on /body_states and consumed by the
 # RL policy (twip_controller). One message per IMU sample, at the estimator's control_rate.
 # Vectors are in the sim/policy body frame (chassis_link): X lateral (wheel axle), Y forward, Z up.
 

@@ -1,4 +1,4 @@
-"""State estimator (/imu, /joint_states -> /body_state, /odom, odom->base_link TF).
+"""State estimator (/imu, /joint_states -> /body_states, /odom, odom->base_link TF).
 
 Same node for the real robot and Isaac Sim; only the source of /imu and /joint_states differs
 (see bringup.launch.py).

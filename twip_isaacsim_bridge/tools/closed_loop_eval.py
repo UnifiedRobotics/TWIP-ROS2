@@ -2,7 +2,7 @@
 """Closed-loop check of the sim stack against simulator ground truth.
 
 Run while `ros2 launch twip bringup.launch.py use_sim_time:=true sim_config:=<config>` is up
-with joint_state_bridge.publish_odom: true (adds /ground_truth/odom). Waits for /body_state,
+with joint_state_bridge.publish_odom: true (adds /ground_truth/odom). Waits for /body_states,
 holds a zero command for --hold seconds, then drives forward at --speed m/s for --drive seconds
 (publishing /cmd_vel_joy), and reports:
 
@@ -67,7 +67,7 @@ def main():
                 s["stopped_at"], s["tilt_at_stop"] = stamp - s["t0"], s["true_tilt"]
 
     node.create_subscription(Odometry, "/ground_truth/odom", on_gt, 50)
-    node.create_subscription(StateEstimate, "/body_state", on_body, 50)
+    node.create_subscription(StateEstimate, "/body_states", on_body, 50)
     node.create_subscription(JointState, "/joint_commands", on_cmd, 50)
     pub = node.create_publisher(Twist, "/cmd_vel_joy", 10)
 
@@ -75,7 +75,7 @@ def main():
     while s["t0"] is None and time.monotonic() < deadline:
         rclpy.spin_once(node, timeout_sec=0.1)
     if s["t0"] is None:
-        raise SystemExit("No /body_state received; is the sim stack running?")
+        raise SystemExit("No /body_states received; is the sim stack running?")
 
     def phase(seconds, speed):
         end = node.get_clock().now().nanoseconds * 1e-9 + seconds

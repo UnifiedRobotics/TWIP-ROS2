@@ -186,3 +186,14 @@ def test_every_sample_integration_avoids_aliasing_of_fast_rate_content():
     err_sample = abs(run(1) - true_angle)
     assert err_tick > 1.0  # drifts by > 57 deg over 10 s
     assert err_sample < 0.2 * err_tick
+
+
+def test_odom_full_reset_returns_position_to_origin():
+    odom = BodyVelocityKalmanFilter()
+    for _ in range(100):
+        odom.update(np.zeros(3), np.zeros(3), 0.5, np.array([0.0, 0.0, 0.0, 1.0]), 0.01)
+    assert np.linalg.norm(odom.position) > 0.1
+    odom.reset_velocity()
+    assert np.linalg.norm(odom.position) > 0.1  # velocity reset keeps the dead-reckoned position
+    odom.reset()
+    assert np.array_equal(odom.position, np.zeros(3)) and np.array_equal(odom.x, np.zeros(odom.NUM_STATES))

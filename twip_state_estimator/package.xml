@@ -3,7 +3,7 @@
 <package format="3">
   <name>twip_state_estimator</name>
   <version>0.0.0</version>
-  <description>Sensor integration for the Twip robot: TM151 IMU driver and the Kalman-filter state estimator (/imu + /joint_states -> /body_state, /odom, odom->base_link TF).</description>
+  <description>Sensor integration for the Twip robot: TM151 IMU driver and the Kalman-filter state estimator (/imu + /joint_states -> /body_states, /odom, odom->base_link TF).</description>
   <maintainer email="ksementilli@hotmail.ca">legion5</maintainer>
   <license>TODO: License declaration</license>
 
@@ -13,6 +13,7 @@
   <depend>geometry_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>twip_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>python3-numpy</depend>
   <depend>python3-serial</depend>
 

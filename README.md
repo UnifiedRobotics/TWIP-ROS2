@@ -34,7 +34,13 @@ Bringup for the robot. It has no nodes of its own.
   real sensor drivers (`launch/real/hardware.launch.py`). `use_sim_time:=true` starts Isaac Sim
   instead. Both modes start the same state estimator, policy, teleop and `twist_mux`.
 - **Teleop.** Gamepad (PS4 or Xbox) or keyboard teleop. In the real-robot launch it publishes
-  to `/cmd_vel_joy`, and `twist_mux` combines that with `/cmd_vel_nav` into `/cmd_vel`.
+  to `/cmd_vel_joy`, and `twist_m
+Bringup for the robot. It has no nodes of its own.
+
+- **Robot description.** The xacro model has links `base_link → chassis_link → body_link`,
+  continuous joints `left_wheel_joint` and `right_wheel_joint`, and fixed `lidar_link` and
+  `imu_link`. `robot_state_publisher` publishes it.
+- **Bringup.** `bringup.launch.pux` combines that with `/cmd_vel_nav` into `/cmd_vel`.
 - **Navigation.** slam_toolbox in continuous online-async mapping mode, plus Nav2, set up for
   the Isaac Sim lidar with `use_sim_time:=true`.
 
@@ -53,7 +59,7 @@ geometry_msgs/Quaternion orientation        # estimated world → body (tilt / f
 ### `twip_state_estimator`
 
 Sensor integration. It holds the TM151 IMU driver and the state estimator, which fuses `/imu`
-and `/joint_states` into `/body_state` and `/odom`. The filters are deliberately exact ports
+and `/joint_states` into `/body_states` and `/odom`. The filters are deliberately exact ports
 of the training repo's filters, because the policy was trained on their output.
 `test/verify_kf_parity.py` checks that they still match.
 
@@ -79,7 +85,7 @@ Tools for measuring them against simulator ground truth:
 
 ### `twip_controller`
 
-RL policy inference. It runs the trained policy on `/body_state`, `/joint_states` and
+RL policy inference. It runs the trained policy on `/body_states`, `/joint_states` and
 `/cmd_vel` and publishes wheel velocity commands on `/joint_commands`. Checkpoints go in
 `policy/`. The `checkpoint` parameter is a file name in that directory (default
 `best_agent.pt`). After adding a checkpoint, rebuild, or build with `--symlink-install`.
@@ -101,6 +107,12 @@ TWIP-RL repo.
   file with `bringup.launch.py sim_config:=...`. Setting `joint_state_bridge.publish_odom: true`
   adds simulator ground truth on `/ground_truth/odom` and `/ground_truth/tf`, for checking the
   state estimator.
+- **Respawn after a fall** (`respawn:` in `config/twip.yaml`). When the robot really falls
+  (ground-truth tilt above 40° for 1 s), the sim puts it back upright at its spawn pose. You
+  can also trigger this any time with
+  `ros2 service call /twip_sim/reset std_srvs/srv/Trigger`. The robot is held upright while
+  the sim calls `/state_estimator/reset`, waits 0.2 s, then calls `/twip_policy/enable`. It is
+  released once the policy is running again. There's no need to relaunch.
 - Don't import `isaaclab.sim` or `isaaclab_tasks` in the bridge. Either one makes Isaac Sim's
   simulation time (`/clock`) advance twice per physics step. That makes every node on sim time
   run at double rate. `include/physx_properties.py` replaces the `isaaclab.sim` schema helpers.
@@ -111,23 +123,23 @@ TWIP-RL repo.
 | Node name | Executable | Package | Subscribes | Publishes | Services |
 |---|---|---|---|---|---|
 | `tm151_node` | `tm151_node` | `twip_state_estimator` | (TM151 over serial, default `/dev/ttyACM0`) | `/imu` (`sensor_msgs/Imu`) | — |
-| `state_estimator` | `state_estimator` | `twip_state_estimator` | `/imu`, `/joint_states` | `/body_state` (`twip_msgs/StateEstimate`), `/odom` (`nav_msgs/Odometry`), TF `odom → base_link` | — |
-| `twip_policy` | `twip_policy` | `twip_controller` | `/body_state`, `/joint_states`, `/cmd_vel` | `/joint_commands` (`sensor_msgs/JointState`) | `~/enable` (`std_srvs/SetBool`) |
+| `state_estimator` | `state_estimator` | `twip_state_estimator` | `/imu`, `/joint_states` | `/body_states` (`twip_msgs/StateEstimate`), `/odom` (`nav_msgs/Odometry`), TF `odom → base_link` | — |
+| `twip_policy` | `twip_policy` | `twip_controller` | `/body_states`, `/joint_states`, `/cmd_vel` | `/joint_commands` (`sensor_msgs/JointState`) | `~/enable` (`std_srvs/SetBool`) |
 
 **`tm151_node`** reads raw gyro and accelerometer data from the TM151 and rotates it into the
 sim body frame (X lateral, Y forward, Z up) using the `imu_to_body` parameter. It converts
 acceleration from g to m/s², estimates and removes gyro bias over the first `gyro_calib_s`
 seconds (so keep the robot still at startup), and publishes without orientation.
 
-**`state_estimator`** runs at 30 Hz, the rate the policy was trained at. Each tick it takes
+**`state_estimator`** has a `~/reset` service (`std_srvs/Trigger`). It re-initializes the tilt from the next IMU sample and resets `/odom` to the origin, for example after setting the real robot back down. It runs at 30 Hz, the rate the policy was trained at. Each tick it takes
 the latest IMU sample and wheel speed, then publishes:
 
-- `/body_state`: the policy's velocity estimate plus the gyro, acceleration and orientation
+- `/body_states`: the policy's velocity estimate plus the gyro, acceleration and orientation
   from the same IMU sample, all under that sample's timestamp.
 - `/odom` and TF: a full 6-DoF pose and twist from an extended body-velocity filter, used by
   navigation.
 
-**`twip_policy`** runs one step per `/body_state` message. It builds the 17-dim observation
+**`twip_policy`** runs one step per `/body_states` message. It builds the 17-dim observation
 (gyro, acceleration, `v_y`/`v_z`, command, wheel positions and velocities, last action) and
 publishes a `JointState` with wheel velocities of `action × action_scale` rad/s. Position and
 effort are left empty. For safety, it publishes zeros until you enable it:
@@ -176,7 +188,7 @@ gamepad → joy_node → /joy → teleop_node → /cmd_vel_joy ─┐
                        navigation (/odom) → /cmd_vel_nav ─┴→ twist_mux → /cmd_vel ──────┐
 TM151 → tm151_node → /imu ───────┐                                                       │
 ROS2_CAN_Node → /joint_states ───────┴→ state_estimator → /odom (+TF) → navigation       │
-          │                                         → /body_state ───────────────────────┤
+          │                                         → /body_states ───────────────────────┤
           └→ /joint_states ──────────────────────────────────────────────────────────────┤
                                                                                           ▼
 ROS2_CAN_Node ← /joint_commands ←──────────────────────────────────────────────── twip_policy
@@ -189,7 +201,7 @@ https://github.com/UnifiedRobotics/ROS2_CAN_Node.git
 
 ```bash
 # Build
-cd ~/ros2_ws && colcon build --packages-select twip_msgs twip_state_estimator twip_controller \
+cd ~/ros2_ws && colcon build --symlink-install --packages-select twip_msgs twip_state_estimator twip_controller \
   twip_isaacsim_bridge twip && source install/setup.bash
 
 # View the model
