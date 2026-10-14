@@ -31,6 +31,8 @@ from twip_state_estimator.estimation import (
     BodyVelocityKalmanFilter,
     OrientationEstimator,
     WheelImuVelocityKalmanFilter,
+    imu_motion_acceleration,
+    wheel_forward_speed,
     quat_from_z_angle,
     quat_mul,
     rot_z,
@@ -71,17 +73,24 @@ class StateEstimatorNode(Node):
         self.declare_parameter("process_noise_velocity", 0.05)
         self.declare_parameter("process_noise_bias", 0.001)
         self.declare_parameter("measurement_noise", 0.05)
-        # Orientation options. The defaults (every_sample + tilt_kp 0.5) gave the lowest tilt error
-        # against Isaac Sim ground truth; gyro_integration "tick" + tilt_kp 0 reproduces the
-        # estimator the current policy was trained on exactly.
-        #   gyro_integration: "tick" integrates one IMU sample per control tick (as in training),
+        # Orientation options. The defaults (every_sample, tilt_kp 2.0, all motion compensation)
+        # match TWIP-RL's training sensor sync (TwipEnvCfg.sensor_sync): 1.9 deg mean tilt
+        # error while balancing and driving in sim, vs 6 deg for kp 0.5 without compensation
+        # (TWIP-RL scripts/tools/eval_tilt_estimator.py). gyro_integration "tick" + tilt_kp 0
+        # reproduces the estimator the 2026-09-04 policy was trained on exactly.
+        #   gyro_integration: "tick" integrates one IMU sample per control tick (legacy training),
         #   "every_sample" integrates every /imu message with its own stamp dt.
         #   tilt_kp / bias_ki / accel_gate: accelerometer tilt correction (0 = off), see
         #   estimation.OrientationEstimator.
+        #   motion_comp: robot acceleration terms removed from the accelerometer before the tilt
+        #   correction ("forward", "turn", "lever_arm"; every_sample mode only), with the IMU at
+        #   imu_offset [m] from the wheel axle in the body frame.
         self.declare_parameter("gyro_integration", "every_sample")
-        self.declare_parameter("tilt_kp", 0.5)
+        self.declare_parameter("tilt_kp", 2.0)
         self.declare_parameter("bias_ki", 0.0)
         self.declare_parameter("accel_gate", 2.0)
+        self.declare_parameter("motion_comp", ["forward", "turn", "lever_arm"])
+        self.declare_parameter("imu_offset", [0.0, 0.0626, 0.087])
         # Odometry filter extras.
         self.declare_parameter("lateral_noise", 0.1)
         self.declare_parameter("vertical_noise", 0.05)
@@ -113,6 +122,11 @@ class StateEstimatorNode(Node):
         self._every_sample = p("gyro_integration").value == "every_sample"
         if p("gyro_integration").value not in ("tick", "every_sample"):
             raise ValueError(f"gyro_integration must be 'tick' or 'every_sample', got {p('gyro_integration').value!r}")
+        self._motion_comp = {t for t in p("motion_comp").value if t}
+        unknown = self._motion_comp - {"forward", "turn", "lever_arm"}
+        if unknown:
+            raise ValueError(f"Unknown motion_comp terms: {sorted(unknown)}")
+        self._imu_offset = np.array(p("imu_offset").value, dtype=float)
         self._orientation = OrientationEstimator(
             tilt_kp=float(p("tilt_kp").value),
             bias_ki=float(p("bias_ki").value),
@@ -138,6 +152,10 @@ class StateEstimatorNode(Node):
         self._imu_msg = None
         self._imu_rx = 0.0  # node-clock receive time
         self._wheel_v = None
+        self._wheel_qd = 0.0  # mean wheel joint velocity (sim sign convention) [rad/s]
+        self._wheel_acc = 0.0  # d/dt of -wheel_qd * radius, from /joint_states stamps [m/s^2]
+        self._last_js_sec = None
+        self._prev_gyro = None  # every_sample mode: previous integrated sample's gyro, for gyro_dot
         self._js_rx = 0.0
         self._last_stamp_sec = None
         self._last_sample_sec = None  # every_sample mode: stamp of the last integrated /imu sample
@@ -163,7 +181,7 @@ class StateEstimatorNode(Node):
             f"{p('imu_topic').value} + {p('joint_states_topic').value} -> "
             f"{p('body_state_topic').value}, {p('odom_topic').value} "
             f"(trigger={trigger}, gyro_integration={p('gyro_integration').value}, tilt_kp={self._orientation.tilt_kp}, "
-            f"bias_ki={self._orientation.bias_ki})"
+            f"bias_ki={self._orientation.bias_ki}, motion_comp={sorted(self._motion_comp) or 'off'})"
         )
 
     def _on_reset(self, request, response):
@@ -174,6 +192,7 @@ class StateEstimatorNode(Node):
         self._odom_kf.reset()
         self._last_stamp_sec = None
         self._last_sample_sec = None
+        self._prev_gyro = None
         response.success = True
         response.message = "State estimate and odometry reset."
         self.get_logger().info(response.message)
@@ -212,12 +231,26 @@ class StateEstimatorNode(Node):
         gyro = np.array([msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z])
         last = self._last_sample_sec
         self._last_sample_sec = stamp_sec
+        prev_gyro, self._prev_gyro = self._prev_gyro, gyro
         if not self._orientation.orientation_initialized:
             self._orientation.initialize_orientation_from_accel(accel)
             return
         if last is None or stamp_sec <= last or stamp_sec - last > self._stale:
             return  # first sample, duplicate stamp, or a gap: re-anchor without integrating
-        self._orientation.integrate_gyro(gyro, min(stamp_sec - last, self._nominal_dt), accel)
+        dt = min(stamp_sec - last, self._nominal_dt)
+        motion_acc = None
+        if self._motion_comp:
+            # Same as the training sensor sync's per-sample finite differences; the wheel part of
+            # d(v_fwd)/dt comes from /joint_states (its own stamps), the pitch-rate part from here.
+            gyro_dot = np.zeros(3) if prev_gyro is None else (gyro - prev_gyro) / dt
+            v_fwd = wheel_forward_speed(self._wheel_qd, gyro[0], self._radius)
+            v_fwd_dot = self._wheel_acc - gyro_dot[0] * self._radius
+            motion_acc = imu_motion_acceleration(
+                self._orientation.q_wb, gyro, gyro_dot, v_fwd, v_fwd_dot, self._imu_offset,
+                forward="forward" in self._motion_comp, turn="turn" in self._motion_comp,
+                lever_arm="lever_arm" in self._motion_comp,
+            )
+        self._orientation.integrate_gyro(gyro, dt, accel, motion_acc)
 
     def _on_joint_states(self, msg: JointState):
         try:
@@ -229,7 +262,15 @@ class StateEstimatorNode(Node):
             return
         vel = np.array([msg.velocity[i] for i in idx], dtype=float) * self._wheel_sign
         # Same as the sim: a positive joint velocity rolls the robot backward.
-        self._wheel_v = -float(vel.mean()) * self._radius
+        qd = float(vel.mean())
+        self._wheel_v = -qd * self._radius
+        stamp_sec = _stamp_to_sec(msg.header.stamp)
+        last, self._last_js_sec = self._last_js_sec, stamp_sec
+        if last is None or stamp_sec <= last or stamp_sec - last > self._stale:
+            self._wheel_acc = 0.0
+        else:
+            self._wheel_acc = -(qd - self._wheel_qd) * self._radius / (stamp_sec - last)
+        self._wheel_qd = qd
         self._js_rx = self._now()
 
     # ------------------------------------------------------------------ estimation tick

@@ -25,6 +25,7 @@ setup(
         'console_scripts': [
             'tm151_node = twip_state_estimator.tm151_node:main',
             'state_estimator = twip_state_estimator.state_estimator_node:main',
+            'velocity_plot = twip_state_estimator.velocity_plot_node:main',
         ],
     },
 )

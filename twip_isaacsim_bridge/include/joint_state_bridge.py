@@ -3,7 +3,9 @@
 """Joint state + TF bridge between Isaac Sim and ROS 2, built from isaacsim.ros2.bridge /
 isaacsim.core.nodes OmniGraph nodes.
 
-Publishes /joint_states (sensor_msgs/JointState) from the articulation's joint state, and,
+Optionally publishes /joint_states (sensor_msgs/JointState) from the articulation's joint state
+(publish_joint_states; off in launch_twip_isaacsim.py, which publishes post-step joint states
+itself, see joint_state_publisher.py: IsaacReadJointState reports the previous physics step), and,
 if publish_odom, odom -> base_link TF plus nav_msgs/Odometry via IsaacComputeOdometry.
 
 Takes the articulation's exact PhysicsArticulationRootAPI prim path and frame ids as
@@ -34,6 +36,7 @@ class JointStateBridge:
         odom_topic: str = "odom",
         tf_topic: str = "tf",
         publish_odom: bool = True,
+        publish_joint_states: bool = True,
         graph_path: str = "/Graph/ROS_JointStateBridge",
         trigger: str = "render",
     ):
@@ -44,37 +47,45 @@ class JointStateBridge:
         self.odom_topic = odom_topic
         self.tf_topic = tf_topic
         self.publish_odom = publish_odom
+        self.publish_joint_states = publish_joint_states
         self.graph_path = graph_path
         self.trigger = trigger
         self.tick_type, self.tick_out = TICK_NODES[trigger]
 
     def create(self) -> None:
         """Author the OmniGraph. Safe to call once; re-running would create a second graph."""
+        if not (self.publish_joint_states or self.publish_odom):
+            return
         keys = og.Controller.Keys
 
         nodes = [
             ("Tick", self.tick_type),
             ("Context", "isaacsim.ros2.bridge.ROS2Context"),
             ("ReadSimTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
-            ("ReadJointState", "isaacsim.sensors.physics.IsaacReadJointState"),
-            ("PublishJointState", "isaacsim.ros2.bridge.ROS2PublishJointState"),
         ]
-        connections = [
-            (f"Tick.{self.tick_out}", "ReadJointState.inputs:execIn"),
-            ("ReadJointState.outputs:execOut", "PublishJointState.inputs:execIn"),
-            ("ReadJointState.outputs:jointNames", "PublishJointState.inputs:jointNames"),
-            ("ReadJointState.outputs:jointPositions", "PublishJointState.inputs:jointPositions"),
-            ("ReadJointState.outputs:jointVelocities", "PublishJointState.inputs:jointVelocities"),
-            ("ReadJointState.outputs:jointEfforts", "PublishJointState.inputs:jointEfforts"),
-            ("ReadJointState.outputs:jointDofTypes", "PublishJointState.inputs:jointDofTypes"),
-            ("ReadJointState.outputs:stageMetersPerUnit", "PublishJointState.inputs:stageMetersPerUnit"),
-            ("ReadJointState.outputs:sensorTime", "PublishJointState.inputs:sensorTime"),
-            ("Context.outputs:context", "PublishJointState.inputs:context"),
-        ]
-        values = [
-            ("ReadJointState.inputs:prim", [usdrt.Sdf.Path(self.articulation_root_path)]),
-            ("PublishJointState.inputs:topicName", self.joint_states_topic),
-        ]
+        connections = []
+        values = []
+        if self.publish_joint_states:
+            nodes += [
+                ("ReadJointState", "isaacsim.sensors.physics.IsaacReadJointState"),
+                ("PublishJointState", "isaacsim.ros2.bridge.ROS2PublishJointState"),
+            ]
+            connections += [
+                (f"Tick.{self.tick_out}", "ReadJointState.inputs:execIn"),
+                ("ReadJointState.outputs:execOut", "PublishJointState.inputs:execIn"),
+                ("ReadJointState.outputs:jointNames", "PublishJointState.inputs:jointNames"),
+                ("ReadJointState.outputs:jointPositions", "PublishJointState.inputs:jointPositions"),
+                ("ReadJointState.outputs:jointVelocities", "PublishJointState.inputs:jointVelocities"),
+                ("ReadJointState.outputs:jointEfforts", "PublishJointState.inputs:jointEfforts"),
+                ("ReadJointState.outputs:jointDofTypes", "PublishJointState.inputs:jointDofTypes"),
+                ("ReadJointState.outputs:stageMetersPerUnit", "PublishJointState.inputs:stageMetersPerUnit"),
+                ("ReadJointState.outputs:sensorTime", "PublishJointState.inputs:sensorTime"),
+                ("Context.outputs:context", "PublishJointState.inputs:context"),
+            ]
+            values += [
+                ("ReadJointState.inputs:prim", [usdrt.Sdf.Path(self.articulation_root_path)]),
+                ("PublishJointState.inputs:topicName", self.joint_states_topic),
+            ]
 
         if self.publish_odom:
             nodes += [
@@ -114,8 +125,9 @@ class JointStateBridge:
 
     def describe(self) -> None:
         """Print the active topics and matching robot_state_publisher / rviz2 setup instructions."""
-        print(f"[INFO] Joint state bridge publishing sensor_msgs/JointState on /{self.joint_states_topic}")
-        print("[INFO] Launch robot_state_publisher (fed by this topic) to get the robot's internal TF tree.")
+        if self.publish_joint_states:
+            print(f"[INFO] Joint state bridge publishing sensor_msgs/JointState on /{self.joint_states_topic}")
+            print("[INFO] Launch robot_state_publisher (fed by this topic) to get the robot's internal TF tree.")
         if self.publish_odom:
             print(f"[INFO] Publishing nav_msgs/Odometry on /{self.odom_topic} and "
                   f"{self.odom_frame_id} -> {self.base_frame_id} on /{self.tf_topic}")

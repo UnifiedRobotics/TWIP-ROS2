@@ -1,18 +1,21 @@
-"""RL policy node: builds the 17-dim observation, runs the trained policy, publishes /joint_commands.
+"""RL policy node: builds the policy observation, runs the trained policy, publishes /joint_commands.
 
-Same observation as the sim (scripts/isaacsim/src/launch_twip_isaacsim.py), in this order:
+The observation is built exactly as the checkpoint was trained, from the training run's
+params/env.yaml next to it (see obs_layout.py): the terms, their order, the action history, the
+action scale and the control rate all come from there, so a checkpoint with a different
+observation needs no change here. Sources:
 
-    ang_vel_b(3)  lin_acc_b(3)  [v_y, v_z](2)  [0, cmd_vel.linear.x, cmd_vel.angular.z](3)
-    joint_pos(2)  joint_vel(2)  last_action(2)
+  * gyro, acceleration, velocity, : /body_states (twip_msgs/StateEstimate from twip_state_estimator:
+    estimated gravity               gyro, proper acceleration, Kalman-filtered velocity and
+                                    estimated orientation of one IMU sample, sim body frame)
+  * command                       : /cmd_vel from twist_mux, as [0, linear.x, angular.z]
+  * joint state                   : /joint_states, [left_wheel_joint, right_wheel_joint]
+  * past actions                  : the raw (unscaled) previous policy outputs, oldest first
 
-  * ang_vel_b, lin_acc_b, v_y, v_z : /body_states (twip_msgs/StateEstimate from twip_state_estimator:
-                                     gyro, proper acceleration and Kalman-filtered velocity of one
-                                     IMU sample, sim body frame)
-  * command                        : /cmd_vel from twist_mux
-  * joint state                    : /joint_states, [left_wheel_joint, right_wheel_joint]
-  * last_action                    : the raw (unscaled) previous policy output
+A checkpoint without its env.yaml is only accepted if it has the legacy 17-value layout.
 
-One policy step runs per /body_states message, i.e. once per estimator tick (30 Hz). Output is
+One policy step runs per /body_states message, i.e. once per estimator tick; the estimator's
+control_rate must match the checkpoint's (30 Hz legacy, 60 Hz current; a mismatch is logged). Output is
 sensor_msgs/JointState on /joint_commands with velocity = action * action_scale [rad/s]
 (position/effort left empty); the hardware node turns it into wheel commands.
 
@@ -40,6 +43,8 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool
 from twip_msgs.msg import StateEstimate
+
+from twip_controller.obs_layout import find_env_yaml, legacy_layout, load_layout, projected_gravity
 
 try:
     from twip_controller.policy import TwipPolicy
@@ -88,7 +93,10 @@ class TwipPolicyNode(Node):
 
         self.declare_parameter("checkpoint", _DEFAULT_CHECKPOINT)
         self.declare_parameter("device", "cpu")
-        self.declare_parameter("action_scale", 30.0)
+        # Normally taken from the checkpoint's env.yaml; set > 0 to override.
+        self.declare_parameter("action_scale", 0.0)
+        # The training run's params/env.yaml; "" = <run>/params/env.yaml next to the checkpoint.
+        self.declare_parameter("env_yaml", "")
         self.declare_parameter("joint_names", ["left_wheel_joint", "right_wheel_joint"])
         self.declare_parameter("wheel_sign", [1.0, 1.0])
         self.declare_parameter("body_state_topic", "/body_states")
@@ -101,7 +109,6 @@ class TwipPolicyNode(Node):
         self.declare_parameter("auto_start", False)
 
         p = self.get_parameter
-        self._scale = float(p("action_scale").value)
         self._joint_names = list(p("joint_names").value)
         self._sign = np.array(p("wheel_sign").value, dtype=float)
         self._cmd_timeout = float(p("cmd_vel_timeout").value)
@@ -111,13 +118,27 @@ class TwipPolicyNode(Node):
         checkpoint = resolve_checkpoint(p("checkpoint").value)
         self.get_logger().info(f"Loading policy checkpoint: {checkpoint}")
         self._policy = TwipPolicy(checkpoint, device=p("device").value)
-        if self._policy.obs_dim != 17 or self._policy.action_dim != len(self._joint_names):
-            raise ValueError(
-                f"Policy is {self._policy.obs_dim}->{self._policy.action_dim}; expected 17 -> {len(self._joint_names)}"
+        if self._policy.action_dim != len(self._joint_names):
+            raise ValueError(f"Policy has {self._policy.action_dim} actions; expected {len(self._joint_names)}")
+        env_yaml = p("env_yaml").value or find_env_yaml(checkpoint)
+        if env_yaml:
+            self._layout = load_layout(env_yaml, self._policy.action_dim)
+        elif self._policy.obs_dim == 17:
+            self._layout = legacy_layout(self._policy.action_dim)
+        else:
+            raise FileNotFoundError(
+                f"No params/env.yaml found for {checkpoint}: copy the whole training run folder (with params/) "
+                "into twip_controller/policy/, or set the env_yaml parameter."
             )
+        if self._layout.obs_dim != self._policy.obs_dim:
+            raise ValueError(
+                f"{self._layout.source} describes {self._layout.describe()}, but the checkpoint expects {self._policy.obs_dim}"
+            )
+        self._scale = float(p("action_scale").value) or self._layout.action_scale or 30.0
+        history = self._layout.action_history
 
         self._enabled = bool(p("auto_start").value)
-        self._last_action = np.zeros(self._policy.action_dim)
+        self._past_actions = np.zeros((history, self._policy.action_dim))  # oldest first
         self._joint_pos = None
         self._joint_vel = None
         self._joint_pos_offset = np.zeros(2)
@@ -133,8 +154,10 @@ class TwipPolicyNode(Node):
         self._period = None  # control period, measured from /body_states stamps
         self.create_service(SetBool, "~/enable", self._on_enable)
 
+        rate = f"control {1.0 / self._layout.control_dt:.0f} Hz; " if self._layout.control_dt else ""
         self.get_logger().info(
-            f"Policy loaded (obs {self._policy.obs_dim}, action {self._policy.action_dim}). "
+            f"Policy loaded: obs {self._layout.describe()}; action {self._policy.action_dim} x {self._scale:g} rad/s; "
+            f"{rate}layout from {self._layout.source}. "
             + ("Enabled (auto_start)." if self._enabled else "DISABLED: publishing zeros until /twip_policy/enable is called.")
         )
 
@@ -164,7 +187,7 @@ class TwipPolicyNode(Node):
                 response.message = "No fresh /joint_states; cannot zero wheel positions."
                 return response
             self._joint_pos_offset = self._joint_pos.copy()
-            self._last_action[:] = 0.0
+            self._past_actions[:] = 0.0
             self._enabled = True
             response.message = "Policy enabled."
         else:
@@ -183,6 +206,14 @@ class TwipPolicyNode(Node):
             dt = stamp - self._last_step_stamp
             self._period = dt if self._period is None else 0.95 * self._period + 0.05 * dt
         self._last_step_stamp = stamp
+        if (self._period is not None and self._layout.control_dt
+                and abs(self._period - self._layout.control_dt) > 0.25 * self._layout.control_dt):
+            self.get_logger().warn(
+                f"/body_states arrives every {self._period * 1e3:.1f} ms but the policy was trained at "
+                f"{self._layout.control_dt * 1e3:.1f} ms: set the state estimator's control_rate to "
+                f"{1.0 / self._layout.control_dt:.0f}",
+                throttle_duration_sec=10.0,
+            )
         self._step(state)
         elapsed = time.perf_counter() - t_start
         if self._period is not None and elapsed > 0.2 * self._period:
@@ -213,19 +244,21 @@ class TwipPolicyNode(Node):
         cmd_x, cmd_wz = self._cmd if now - self._cmd_rx <= self._cmd_timeout else (0.0, 0.0)
 
         w, a, v = state.angular_velocity, state.linear_acceleration, state.linear_velocity
-        obs = np.concatenate(
-            [
-                [w.x, w.y, w.z],
-                [a.x, a.y, a.z],
-                [v.y, v.z],
-                [0.0, cmd_x, cmd_wz],
-                self._joint_pos - self._joint_pos_offset,
-                self._joint_vel,
-                self._last_action,
-            ]
-        )
+        sources = {
+            "gyro": lambda: [w.x, w.y, w.z],
+            "accel": lambda: [a.x, a.y, a.z],
+            "vel_yz": lambda: [v.y, v.z],
+            "vel_y": lambda: [v.y],
+            "gravity": lambda: projected_gravity(q.x, q.y, q.z, q.w),
+            "command": lambda: [0.0, cmd_x, cmd_wz],
+            "joint_pos": lambda: self._joint_pos - self._joint_pos_offset,
+            "joint_vel": lambda: self._joint_vel,
+            "actions": lambda: self._past_actions.ravel(),
+        }
+        obs = np.concatenate([np.asarray(sources[t.kind](), dtype=float) for t in self._layout.terms])
         action = self._policy.act(obs)
-        self._last_action = action.astype(float)
+        self._past_actions = np.roll(self._past_actions, -1, axis=0)
+        self._past_actions[-1] = action
         self._publish(action * self._scale)
 
     def _publish(self, wheel_velocity_sim):

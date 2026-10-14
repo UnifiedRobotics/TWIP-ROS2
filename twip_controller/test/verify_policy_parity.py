@@ -28,13 +28,14 @@ ref = SkrlPolicy(
     agent_cfg_path=os.path.join(REPO, "source/Twip/Twip/tasks/manager_based/twip/agents/skrl_ppo_cfg.yaml"),
     checkpoint=checkpoint,
     logs_root=os.path.join(REPO, "logs/skrl/twip"),
+    obs_dim=mine.obs_dim,
 )
 
 rng = np.random.default_rng(0)
 worst = 0.0
 for i in range(500):
     scale = 1.0 if i < 250 else 50.0  # second half: far outside the training distribution
-    obs = (rng.normal(0, 1, 17) * scale).astype(np.float32)
+    obs = (rng.normal(0, 1, mine.obs_dim) * scale).astype(np.float32)
     a_ref = ref.act(torch.tensor(obs)[None])[0].numpy()
     a_mine = mine.act(obs)
     worst = max(worst, float(np.abs(a_ref - a_mine).max()))

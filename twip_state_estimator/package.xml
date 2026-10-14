@@ -15,6 +15,7 @@
   <depend>twip_msgs</depend>
   <depend>std_srvs</depend>
   <depend>python3-numpy</depend>
+  <exec_depend>python3-matplotlib</exec_depend>
   <depend>python3-serial</depend>
 
   <test_depend>ament_copyright</test_depend>

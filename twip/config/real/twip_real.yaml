@@ -45,14 +45,16 @@ state_estimator:
     process_noise_velocity: 0.05
     process_noise_bias: 0.001
     measurement_noise: 0.05
-    # Orientation options (see twip_state_estimator/estimation.py). These settings gave the lowest
-    # tilt error against Isaac Sim ground truth (3.3 deg RMS vs 17 deg as trained). They change the
-    # policy's tilt-related observations, so retrain with the same estimator; the exact trained
-    # estimator is gyro_integration: tick, tilt_kp: 0.0.
+    # Orientation options (see twip_state_estimator/estimation.py). Must match the checkpoint's
+    # training estimator (TWIP-RL TwipEnvCfg.sensor_sync): every_sample, tilt_kp 2.0 and all
+    # motion compensation (1.9 deg mean tilt error in sim while driving). The 2026-09-04 checkpoint's
+    # exact estimator is gyro_integration: tick, tilt_kp: 0.0, motion_comp: [""].
     gyro_integration: every_sample       # tick | every_sample (integrate every /imu message)
-    tilt_kp: 0.5                         # accelerometer tilt correction gain [1/s], 0 = off
+    tilt_kp: 2.0                         # accelerometer tilt correction gain [1/s], 0 = off
     bias_ki: 0.0                         # gyro bias learning gain, 0 = off
     accel_gate: 2.0                      # skip correction when | |accel| - g | > this [m/s^2]
+    motion_comp: [forward, turn, lever_arm]  # robot acceleration removed before the tilt correction
+    imu_offset: [0.0, 0.0626, 0.087]     # IMU position from the wheel axle, body frame [m]: MEASURE on the robot
     # Odometry filter only.
     lateral_noise: 0.1                   # no-slip pseudo-measurement
     vertical_noise: 0.05                 # ground-contact pseudo-measurement

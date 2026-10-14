@@ -26,7 +26,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -66,6 +66,15 @@ def generate_launch_description():
         parameters=[{'use_sim_time': ParameterValue(use_sim_time, value_type=bool)}],
         condition=IfCondition(LaunchConfiguration('rviz')),
     )
+    # Live commanded vs. estimated (vs. ground-truth in sim, with publish_odom: true) velocity plot.
+    velocity_plot = Node(
+        package='twip_state_estimator',
+        executable='velocity_plot',
+        name='velocity_plot',
+        output='screen',
+        parameters=[{'use_sim_time': ParameterValue(use_sim_time, value_type=bool)}],
+        condition=IfCondition(LaunchConfiguration('plot')),
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false'],
@@ -90,11 +99,20 @@ def generate_launch_description():
         DeclareLaunchArgument('isaac_python', default_value='python',
                               description='Python with Isaac Sim + Isaac Lab (the activated env_isaaclab venv).'),
         DeclareLaunchArgument('rviz', default_value='false'),
+        DeclareLaunchArgument('start_sim', default_value='true',
+                              description='With use_sim_time: start Isaac Sim (twip_isaacsim_bridge). false = an '
+                                          'external process provides /clock, /imu, /joint_states (e.g. TWIP-RL '
+                                          'scripts/tools/dual_robot_compare.py).'),
+        DeclareLaunchArgument('plot', default_value='false',
+                              description='Live plot of commanded vs. estimated vs. ground-truth velocity and lean. '
+                                          'In Isaac Sim this also publishes the ground truth (/ground_truth/odom).'),
 
         # Hardware: Isaac Sim or the real sensor drivers.
-        include(os.path.join(sim_pkg, 'launch', 'isaacsim.launch.py'), IfCondition(use_sim_time),
+        include(os.path.join(sim_pkg, 'launch', 'isaacsim.launch.py'),
+                IfCondition(PythonExpression(["'", use_sim_time, "' == 'true' and '",
+                                              LaunchConfiguration('start_sim'), "' == 'true'"])),
                 headless=LaunchConfiguration('headless'), isaac_python=LaunchConfiguration('isaac_python'),
-                config=LaunchConfiguration('sim_config')),
+                config=LaunchConfiguration('sim_config'), ground_truth=LaunchConfiguration('plot')),
         include(os.path.join(pkg, 'launch', 'real', 'hardware.launch.py'), UnlessCondition(use_sim_time),
                 params_file=params_file, port=LaunchConfiguration('port')),
 
@@ -111,4 +129,5 @@ def generate_launch_description():
                 cmd_vel_topic='/cmd_vel_joy', use_sim_time=use_sim_time),
         twist_mux,
         rviz,
+        velocity_plot,
     ])

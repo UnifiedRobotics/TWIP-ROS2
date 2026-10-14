@@ -35,6 +35,13 @@ parser = argparse.ArgumentParser(description="Run the Twip robot in raw Isaac Si
 parser.add_argument("--test", default=False, action="store_true", help="Exit after 60 physics steps (smoke test).")
 parser.add_argument("--headless", default=False, action="store_true", help="Run without a viewport window.")
 parser.add_argument(
+    "--ground-truth",
+    default=False,
+    action="store_true",
+    help="Publish simulator ground truth on /ground_truth/odom (+ /ground_truth/tf), overriding the config's "
+    "joint_state_bridge.publish_odom.",
+)
+parser.add_argument(
     "--config",
     type=str,
     default=None,
@@ -62,6 +69,7 @@ from isaacsim.storage.native import get_assets_root_path
 
 from clock_bridge import ClockBridge
 from joint_state_bridge import JointStateBridge
+from joint_state_publisher import JointStatePublisher
 from rtx_lidar_bridge import RtxLidarBridge
 
 from imu_bridge import ImuPublisher
@@ -147,7 +155,10 @@ joint_state_bridge = JointStateBridge(
     joint_states_topic=jsb_cfg.get("joint_states_topic", "joint_states"),
     odom_topic=jsb_cfg.get("odom_topic", "ground_truth/odom"),
     tf_topic=jsb_cfg.get("tf_topic", "ground_truth/tf"),
-    publish_odom=jsb_cfg.get("publish_odom", False),
+    publish_odom=args.ground_truth or jsb_cfg.get("publish_odom", False),
+    # /joint_states is published from the main loop (post-step, see joint_state_publisher.py);
+    # the graph's IsaacReadJointState reports the previous physics step.
+    publish_joint_states=False,
     trigger=GRAPH_TRIGGER,
 )
 joint_state_bridge.create()
@@ -187,6 +198,10 @@ twip_imu = TwipImu(
 lidar.describe()
 joint_state_bridge.describe()
 clock_bridge.describe()
+
+joint_states_topic = jsb_cfg.get("joint_states_topic", "joint_states")
+joint_state_pub = JointStatePublisher(WHEEL_JOINT_NAMES, topic=joint_states_topic)
+joint_state_pub.describe(joint_states_topic)
 
 imu_cfg = cfg.get("imu", {})
 imu_pub = ImuPublisher(**imu_cfg)
@@ -241,6 +256,9 @@ try:
         # Updated once per physics step, matching the training-time Imu sensor's
         # finite-difference window.
         twip_imu.update(dt=PHYSICS_DT)
+        # Joint states first: the state estimator ticks on /imu and must already have the wheel
+        # data of the same physics step (as Isaac Lab samples both together).
+        joint_state_pub.publish(*wheel_drive.get_joint_state())
         imu_pub.publish(twip_imu.ang_vel_b, twip_imu.lin_acc_b)
 
         step_count += 1

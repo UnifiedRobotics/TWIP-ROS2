@@ -10,32 +10,30 @@ import os
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess
-from launch.conditions import IfCondition, UnlessCondition
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
+
+
+def _launch_setup(context):
+    pkg = get_package_share_directory('twip_isaacsim_bridge')
+    cmd = [LaunchConfiguration('isaac_python').perform(context), os.path.join(pkg, 'src', 'launch_twip_isaacsim.py'),
+           '--config', LaunchConfiguration('config').perform(context)]
+    if LaunchConfiguration('headless').perform(context).lower() == 'true':
+        cmd.append('--headless')
+    if LaunchConfiguration('ground_truth').perform(context).lower() == 'true':
+        cmd.append('--ground-truth')
+    return [ExecuteProcess(cmd=cmd, output='screen')]
 
 
 def generate_launch_description():
     pkg = get_package_share_directory('twip_isaacsim_bridge')
-    script = os.path.join(pkg, 'src', 'launch_twip_isaacsim.py')
-
-    isaac_python = LaunchConfiguration('isaac_python')
-    config = LaunchConfiguration('config')
-    headless = LaunchConfiguration('headless')
-
-    def isaacsim(extra, condition):
-        return ExecuteProcess(
-            cmd=[isaac_python, script, '--config', config, *extra],
-            output='screen',
-            condition=condition,
-        )
-
     return LaunchDescription([
         DeclareLaunchArgument('isaac_python', default_value='python',
                               description='Python with Isaac Sim + Isaac Lab (the activated env_isaaclab venv).'),
         DeclareLaunchArgument('config', default_value=os.path.join(pkg, 'config', 'twip.yaml'),
                               description='Isaac Sim bridge config.'),
         DeclareLaunchArgument('headless', default_value='false', description='Run without a viewport window.'),
-        isaacsim(['--headless'], IfCondition(headless)),
-        isaacsim([], UnlessCondition(headless)),
+        DeclareLaunchArgument('ground_truth', default_value='false',
+                              description='Publish simulator ground truth on /ground_truth/odom (overrides the config).'),
+        OpaqueFunction(function=_launch_setup),
     ])

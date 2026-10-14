@@ -70,6 +70,53 @@ def skew(w: np.ndarray) -> np.ndarray:
     return np.array([[0.0, -w[2], w[1]], [w[2], 0.0, -w[0]], [-w[1], w[0], 0.0]])
 
 
+# --------------------------------------------------------------------------- motion compensation
+
+
+def wheel_forward_speed(wheel_joint_vel_mean: float, gyro_x: float, wheel_radius: float) -> float:
+    """Axle (chassis origin) forward speed from the wheels, including the body's pitch rate.
+
+    The wheel joint velocity is relative to the chassis, so the wheels' rolling rate is
+    ``joint_vel + omega_x`` (both about the +X axle); a positive rolling rate moves the axle
+    backward. Port of the training repo's `wheel_forward_speed`.
+    """
+    return -(wheel_joint_vel_mean + gyro_x) * wheel_radius
+
+
+def imu_motion_acceleration(
+    q_wb: np.ndarray,
+    gyro_b: np.ndarray,
+    gyro_dot_b: np.ndarray,
+    v_fwd: float,
+    v_fwd_dot: float,
+    imu_offset_b: np.ndarray,
+    forward: bool = True,
+    turn: bool = True,
+    lever_arm: bool = True,
+) -> np.ndarray:
+    """Kinematic (non-gravity) acceleration at the IMU predicted from wheel odometry + gyro, body
+    frame. Port of the training repo's `imu_motion_acceleration` (see there for the derivation):
+    forward = v_fwd_dot along the heading, turn = centripetal v_fwd * yaw_rate, lever_arm =
+    gyro_dot x r + gyro x (gyro x r) for the IMU at `imu_offset_b` from the axle."""
+    acc_b = np.zeros(3)
+    if forward or turn:
+        R = quat_to_matrix(q_wb)
+        h_w = R @ np.array([0.0, 1.0, 0.0])
+        h_w[2] = 0.0
+        h_w = h_w / max(np.linalg.norm(h_w), 1e-6)
+        acc_w = np.zeros(3)
+        if forward:
+            acc_w = acc_w + v_fwd_dot * h_w
+        if turn:
+            yaw_rate = (R @ gyro_b)[2]
+            acc_w = acc_w + v_fwd * yaw_rate * np.array([-h_w[1], h_w[0], 0.0])
+        acc_b = acc_b + R.T @ acc_w
+    if lever_arm:
+        r = np.asarray(imu_offset_b, dtype=float)
+        acc_b = acc_b + np.cross(gyro_dot_b, r) + np.cross(gyro_b, np.cross(gyro_b, r))
+    return acc_b
+
+
 # --------------------------------------------------------------------------- orientation
 
 
@@ -86,6 +133,10 @@ class OrientationEstimator:
     accelerometer's with time constant ~1 / tilt_kp seconds. ``bias_ki`` additionally learns a
     constant gyro bias from the same error. Steps whose accelerometer magnitude is more than
     ``accel_gate`` m/s^2 away from g (accel dominated by motion, not gravity) skip the correction.
+
+    ``motion_acc`` (see `imu_motion_acceleration`), when given, is the robot's own acceleration at
+    the IMU predicted from the wheels and gyro; it is removed from the accelerometer before the
+    tilt error and the gate, so accelerating no longer looks like tilting.
     """
 
     def __init__(self, tilt_kp: float = 0.0, bias_ki: float = 0.0, accel_gate: float = 2.0):
@@ -130,8 +181,16 @@ class OrientationEstimator:
         """Estimated world-up direction, expressed in the body frame."""
         return quat_apply_inverse(self.q_wb, -GRAVITY_DIR_W)
 
-    def _corrected_rate(self, gyro_b: np.ndarray, accel_b: np.ndarray, dt: float) -> np.ndarray:
+    def projected_gravity(self) -> np.ndarray:
+        """Estimated gravity direction (unit vector) in the body frame; (0, 0, -1) upright."""
+        return quat_apply_inverse(self.q_wb, GRAVITY_DIR_W)
+
+    def _corrected_rate(
+        self, gyro_b: np.ndarray, accel_b: np.ndarray, dt: float, motion_acc: np.ndarray | None = None
+    ) -> np.ndarray:
         """Mahony correction of the gyro rate toward the accelerometer's tilt (see class doc)."""
+        if motion_acc is not None:
+            accel_b = accel_b - motion_acc
         accel_norm = float(np.linalg.norm(accel_b))
         if abs(accel_norm - np.linalg.norm(GRAVITY_W)) > self.accel_gate or accel_norm < 1e-6:
             return gyro_b - self.gyro_bias
@@ -139,9 +198,11 @@ class OrientationEstimator:
         self.gyro_bias = self.gyro_bias - self.bias_ki * error * dt
         return gyro_b - self.gyro_bias + self.tilt_kp * error
 
-    def integrate_gyro(self, gyro_b: np.ndarray, dt: float, accel_b: np.ndarray | None = None) -> None:
+    def integrate_gyro(
+        self, gyro_b: np.ndarray, dt: float, accel_b: np.ndarray | None = None, motion_acc: np.ndarray | None = None
+    ) -> None:
         if accel_b is not None and (self.tilt_kp > 0.0 or self.bias_ki > 0.0):
-            gyro_b = self._corrected_rate(gyro_b, accel_b, dt)
+            gyro_b = self._corrected_rate(gyro_b, accel_b, dt, motion_acc)
         omega_norm = np.linalg.norm(gyro_b)
         half_theta = 0.5 * omega_norm * dt
         axis = gyro_b / max(omega_norm, 1e-8)

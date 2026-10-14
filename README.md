@@ -70,7 +70,7 @@ drifts. The node enables two options that reduce the drift, by default and in `t
 without them, so retrain with the same estimator. `gyro_integration: tick` with `tilt_kp: 0.0`
 reproduces the trained estimator exactly, and the `OrientationEstimator` class defaults stay at
 those values so `verify_kf_parity.py` still checks the trained math:
-
+Projects
 | Param | Effect |
 |---|---|
 | `gyro_integration: every_sample` | Integrate every `/imu` message (60 Hz sim, 100 Hz TM151) instead of one per 30 Hz tick. The policy's chattering makes the rate change from sample to sample, and a 30 Hz tick sees only half of it. |
@@ -334,10 +334,7 @@ stack and on hardware. They come from testing the checkpoint
 8. **Handle `v_z`.** The vertical velocity is integrated open-loop and drifts: mean 0.64 m/s
    in Isaac Lab, 2.5–3.3 m/s in the ROS runs. Remove it from the observation, clamp it, or
    give it a ground-contact pseudo-measurement.
-9. **Match command ranges and how commands change.**
-   - This checkpoint trained on forward ±0.8 m/s and yaw ±2.0 rad/s, but PS4 turbo asks for
-     1.0 m/s. Either widen training to ±1.0 or cap the teleop scale in
-     `config/teleop/joystick_*.yaml`.
+9. **Match how commands change.**
    - Joystick commands change continuously. Resample faster than every 10 s and add smooth
      ramps.
    - Keep a share of standing commands.
