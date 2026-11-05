@@ -10,10 +10,25 @@ import os
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+
+def _launch_setup(context):
+    overrides = {'port': ParameterValue(LaunchConfiguration('port'), value_type=str)}
+    # An empty rate keeps the params-file value.
+    rate = LaunchConfiguration('rate').perform(context)
+    if rate:
+        overrides['rate'] = int(rate)
+    return [Node(
+        package='twip_state_estimator',
+        executable='tm151_node',
+        name='tm151_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file'), overrides],
+    )]
 
 
 def generate_launch_description():
@@ -24,15 +39,8 @@ def generate_launch_description():
                               description='Parameter file for tm151_node.'),
         DeclareLaunchArgument('port', default_value='/dev/ttyACM0',
                               description='TM151 serial port (overrides the params file).'),
-
-        Node(
-            package='twip_state_estimator',
-            executable='tm151_node',
-            name='tm151_node',
-            output='screen',
-            parameters=[
-                LaunchConfiguration('params_file'),
-                {'port': ParameterValue(LaunchConfiguration('port'), value_type=str)},
-            ],
-        ),
+        DeclareLaunchArgument('rate', default_value='',
+                              description="The TM151's configured output rate = /imu rate [Hz]: 50, 100, 200 or "
+                                          '400 (set on the device; checked here). Empty = the params file value.'),
+        OpaqueFunction(function=_launch_setup),
     ])

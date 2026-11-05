@@ -1,20 +1,25 @@
 """State estimator node: /imu + /joint_states -> /body_states (for the policy) and /odom (+ TF).
 
-Runs at `control_rate` (30 Hz, the rate the policy was trained at) on the latest /imu sample,
-and produces two velocity estimates from one shared orientation estimate:
+Runs at `control_rate` (the policy's rate, e.g. 50 Hz) on /imu samples arriving at `sensor_rate`
+(e.g. 100 Hz), using the /joint_states sample whose stamp is nearest each /imu sample's.
+Orientation is not estimated: /imu carries the IMU's own (TM151 on-board fusion, or the
+simulator's), used to gravity-compensate the accelerometer. Two velocity estimates:
 
-  /body_states  twip_msgs/StateEstimate in `chassis_link` (sim body frame: X lateral, Y forward,
-               Z up): linear_velocity = (0, v_y, v_z) from a numerically faithful port of the
-               training repo's WheelImuVelocityKalmanFilter, plus the gyro, proper acceleration
-               and estimated orientation of the same /imu sample (whose stamp it carries). This
-               is everything the policy needs from the body, already time-aligned.
+  /body_states  twip_msgs/StateEstimate in `base_link` (body frame, ROS REP 103: X forward, Y left,
+               Z up): linear_velocity = (v_x, 0, v_z) from a numerically faithful port of the
+               training repo's WheelImuVelocityKalmanFilter, stamped with the /imu sample it was
+               computed from. The policy takes gyro, acceleration and orientation from that same
+               /imu sample.
   /odom        nav_msgs/Odometry (+ TF odom -> base_link): full 6-DoF pose and twist from the
                extended BodyVelocityKalmanFilter (see estimation.py), expressed in base_link.
+               The IMU's yaw is zeroed at startup and on ~/reset, so odom starts at heading 0.
 
-Wheel speed measurement, as in the sim: v = -mean(joint_vel) * wheel_radius (a positive joint
-velocity rolls the robot backward), so /joint_states must use the sim's sign convention
-(or set `wheel_sign`).
+Wheel speed measurement: v = mean(joint_vel) * wheel_radius. In urdf/v2 both wheel joints turn
+about +Y, so a positive joint velocity rolls the robot forward; /joint_states must use that
+convention (or set `wheel_sign` per wheel).
 """
+
+from collections import deque
 
 import numpy as np
 import rclpy
@@ -29,13 +34,12 @@ from twip_msgs.msg import StateEstimate
 
 from twip_state_estimator.estimation import (
     BodyVelocityKalmanFilter,
-    OrientationEstimator,
     WheelImuVelocityKalmanFilter,
-    imu_motion_acceleration,
-    wheel_forward_speed,
+    compensate_gravity,
     quat_from_z_angle,
     quat_mul,
-    rot_z,
+    tilt_angle,
+    yaw_angle,
 )
 
 
@@ -47,8 +51,18 @@ SENSOR_QOS = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, history=Histo
 _TICK_EPS = 1e-4
 
 
+# /joint_states samples kept for stamp matching (~0.1 s at 100 Hz).
+_JS_BUFFER = 10
+
+
 def _stamp_to_sec(stamp) -> float:
     return stamp.sec + stamp.nanosec * 1e-9
+
+
+def nearest_by_stamp(samples, stamp_sec: float, max_skew: float):
+    """The (stamp_sec, value) sample closest to stamp_sec, or None if none is within max_skew."""
+    best = min(samples, key=lambda s: abs(s[0] - stamp_sec), default=None)
+    return best if best is not None and abs(best[0] - stamp_sec) <= max_skew else None
 
 
 class StateEstimatorNode(Node):
@@ -59,7 +73,14 @@ class StateEstimatorNode(Node):
         self.declare_parameter("joint_states_topic", "/joint_states")
         self.declare_parameter("body_state_topic", "/body_states")
         self.declare_parameter("odom_topic", "/odom")
-        self.declare_parameter("control_rate", 30.0)
+        self.declare_parameter("control_rate", 50.0)
+        # Expected /imu and /joint_states rate [Hz]; must be a whole multiple of control_rate.
+        self.declare_parameter("sensor_rate", 100.0)
+        # Max |/joint_states stamp - /imu stamp| for the two to count as the same instant [s].
+        # 0 = 1.5 sensor periods. If the wheel driver doesn't stamp its messages, set
+        # sync_joint_states: false to use the latest sample instead.
+        self.declare_parameter("max_stamp_skew", 0.0)
+        self.declare_parameter("sync_joint_states", True)
         # "imu": run each control tick inside the /imu callback, on the first sample at or after
         # each 1/control_rate boundary (lowest latency). "timer": a separate timer picks up the
         # latest sample (adds up to one tick of delay).
@@ -73,67 +94,37 @@ class StateEstimatorNode(Node):
         self.declare_parameter("process_noise_velocity", 0.05)
         self.declare_parameter("process_noise_bias", 0.001)
         self.declare_parameter("measurement_noise", 0.05)
-        # Orientation options. The defaults (every_sample, tilt_kp 2.0, all motion compensation)
-        # match TWIP-RL's training sensor sync (TwipEnvCfg.sensor_sync): 1.9 deg mean tilt
-        # error while balancing and driving in sim, vs 6 deg for kp 0.5 without compensation
-        # (TWIP-RL scripts/tools/eval_tilt_estimator.py). gyro_integration "tick" + tilt_kp 0
-        # reproduces the estimator the 2026-09-04 policy was trained on exactly.
-        #   gyro_integration: "tick" integrates one IMU sample per control tick (legacy training),
-        #   "every_sample" integrates every /imu message with its own stamp dt.
-        #   tilt_kp / bias_ki / accel_gate: accelerometer tilt correction (0 = off), see
-        #   estimation.OrientationEstimator.
-        #   motion_comp: robot acceleration terms removed from the accelerometer before the tilt
-        #   correction ("forward", "turn", "lever_arm"; every_sample mode only), with the IMU at
-        #   imu_offset [m] from the wheel axle in the body frame.
-        self.declare_parameter("gyro_integration", "every_sample")
-        self.declare_parameter("tilt_kp", 2.0)
-        self.declare_parameter("bias_ki", 0.0)
-        self.declare_parameter("accel_gate", 2.0)
-        self.declare_parameter("motion_comp", ["forward", "turn", "lever_arm"])
-        self.declare_parameter("imu_offset", [0.0, 0.0626, 0.087])
         # Odometry filter extras.
         self.declare_parameter("lateral_noise", 0.1)
         self.declare_parameter("vertical_noise", 0.05)
-        # Must equal chassis_joint's yaw in urdf/robot_core.xacro (see ros_odom.py in the sim).
-        self.declare_parameter("chassis_yaw_offset", float(np.pi / 2))
         self.declare_parameter("odom_frame", "odom")
         self.declare_parameter("base_frame", "base_link")
-        self.declare_parameter("chassis_frame", "chassis_link")
         self.declare_parameter("publish_tf", True)
         # Constant placeholders, not computed values: dead-reckoning uncertainty grows without bound.
         self.declare_parameter("pose_covariance_diag", [0.05, 0.05, 0.05, 0.05, 0.05, 0.1])
         self.declare_parameter("angular_twist_variance", 1e-3)
 
         p = self.get_parameter
-        self._nominal_dt = 1.0 / float(p("control_rate").value)
+        control_rate, sensor_rate = float(p("control_rate").value), float(p("sensor_rate").value)
+        ratio = sensor_rate / control_rate
+        if abs(ratio - round(ratio)) > 1e-6 or round(ratio) < 1:
+            raise ValueError(f"sensor_rate ({sensor_rate:g} Hz) must be a whole multiple of control_rate ({control_rate:g} Hz)")
+        self._nominal_dt = 1.0 / control_rate
+        self._sensor_dt = 1.0 / sensor_rate
+        self._max_skew = float(p("max_stamp_skew").value) or 1.5 * self._sensor_dt
+        self._sync_js = bool(p("sync_joint_states").value)
         self._stale = float(p("stale_timeout").value)
         self._radius = float(p("wheel_radius").value)
         self._joint_names = list(p("joint_names").value)
         self._wheel_sign = np.array(p("wheel_sign").value, dtype=float)
         self._fall_limit = np.radians(float(p("fall_limit_deg").value))
-        self._yaw_offset = float(p("chassis_yaw_offset").value)
         self._odom_frame = p("odom_frame").value
         self._base_frame = p("base_frame").value
-        self._chassis_frame = p("chassis_frame").value
         self._publish_tf = bool(p("publish_tf").value)
         self._pose_cov_diag = list(p("pose_covariance_diag").value)
         self._ang_var = float(p("angular_twist_variance").value)
 
-        self._every_sample = p("gyro_integration").value == "every_sample"
-        if p("gyro_integration").value not in ("tick", "every_sample"):
-            raise ValueError(f"gyro_integration must be 'tick' or 'every_sample', got {p('gyro_integration').value!r}")
-        self._motion_comp = {t for t in p("motion_comp").value if t}
-        unknown = self._motion_comp - {"forward", "turn", "lever_arm"}
-        if unknown:
-            raise ValueError(f"Unknown motion_comp terms: {sorted(unknown)}")
-        self._imu_offset = np.array(p("imu_offset").value, dtype=float)
-        self._orientation = OrientationEstimator(
-            tilt_kp=float(p("tilt_kp").value),
-            bias_ki=float(p("bias_ki").value),
-            accel_gate=float(p("accel_gate").value),
-        )
         self._policy_kf = WheelImuVelocityKalmanFilter(
-            orientation=self._orientation,
             process_noise_velocity=float(p("process_noise_velocity").value),
             process_noise_bias=float(p("process_noise_bias").value),
             measurement_noise=float(p("measurement_noise").value),
@@ -145,20 +136,15 @@ class StateEstimatorNode(Node):
             lateral_noise=float(p("lateral_noise").value),
             vertical_noise=float(p("vertical_noise").value),
         )
-        # Rz(offset): chassis-frame vector -> base_link-frame vector (chassis_joint yaw = offset).
-        self._R_base_chassis = rot_z(self._yaw_offset)
-        self._q_correction = quat_from_z_angle(-self._yaw_offset)
 
         self._imu_msg = None
         self._imu_rx = 0.0  # node-clock receive time
         self._wheel_v = None
-        self._wheel_qd = 0.0  # mean wheel joint velocity (sim sign convention) [rad/s]
-        self._wheel_acc = 0.0  # d/dt of -wheel_qd * radius, from /joint_states stamps [m/s^2]
-        self._last_js_sec = None
-        self._prev_gyro = None  # every_sample mode: previous integrated sample's gyro, for gyro_dot
+        self._js = deque(maxlen=_JS_BUFFER)  # (stamp_sec, wheel_v), newest last
         self._js_rx = 0.0
+        self._imu_period = None  # measured /imu period, from stamps
         self._last_stamp_sec = None
-        self._last_sample_sec = None  # every_sample mode: stamp of the last integrated /imu sample
+        self._q_odom = None  # rotation removing the IMU's yaw at startup/reset, for /odom
         self._warned_missing = False
 
         self.create_subscription(Imu, p("imu_topic").value, self._on_imu, SENSOR_QOS)
@@ -180,19 +166,18 @@ class StateEstimatorNode(Node):
             f"State estimator running at {1.0 / self._nominal_dt:.0f} Hz: "
             f"{p('imu_topic').value} + {p('joint_states_topic').value} -> "
             f"{p('body_state_topic').value}, {p('odom_topic').value} "
-            f"(trigger={trigger}, gyro_integration={p('gyro_integration').value}, tilt_kp={self._orientation.tilt_kp}, "
-            f"bias_ki={self._orientation.bias_ki}, motion_comp={sorted(self._motion_comp) or 'off'})"
+            f"(trigger={trigger}, sensors {sensor_rate:g} Hz, joint states "
+            + (f"matched to the /imu stamp within {self._max_skew * 1e3:.0f} ms)" if self._sync_js else "latest)")
         )
 
     def _on_reset(self, request, response):
-        """Re-initialise everything: orientation from the next accelerometer sample, velocity
-        filters, and /odom back to the origin (e.g. after Isaac Sim respawns the robot, or after
-        the real robot is picked up and set down)."""
-        self._policy_kf.reset()  # also resets the shared orientation estimator
+        """Re-initialise everything: velocity filters, and /odom back to the origin with the
+        current heading as 0 (e.g. after Isaac Sim respawns the robot, or after the real robot is
+        picked up and set down)."""
+        self._policy_kf.reset()
         self._odom_kf.reset()
         self._last_stamp_sec = None
-        self._last_sample_sec = None
-        self._prev_gyro = None
+        self._q_odom = None
         response.success = True
         response.message = "State estimate and odometry reset."
         self.get_logger().info(response.message)
@@ -205,12 +190,30 @@ class StateEstimatorNode(Node):
     # ------------------------------------------------------------------ inputs
 
     def _on_imu(self, msg: Imu):
+        if msg.orientation_covariance[0] == -1.0:
+            self.get_logger().error(
+                "/imu has no orientation (orientation_covariance[0] = -1); the estimator needs the IMU's own.",
+                throttle_duration_sec=5.0,
+            )
+            return
+        self._check_imu_rate(_stamp_to_sec(msg.header.stamp))
         self._imu_msg = msg
         self._imu_rx = self._now()
-        if self._every_sample:
-            self._integrate_sample(msg)
         if self._imu_trigger:
             self._maybe_tick(_stamp_to_sec(msg.header.stamp))
+
+    def _check_imu_rate(self, stamp_sec: float):
+        last = self._imu_msg and _stamp_to_sec(self._imu_msg.header.stamp)
+        if not last or not 0.0 < stamp_sec - last < self._stale:
+            return
+        dt = stamp_sec - last
+        self._imu_period = dt if self._imu_period is None else 0.95 * self._imu_period + 0.05 * dt
+        if abs(self._imu_period - self._sensor_dt) > 0.25 * self._sensor_dt:
+            self.get_logger().warn(
+                f"/imu arrives every {self._imu_period * 1e3:.1f} ms, expected {self._sensor_dt * 1e3:.1f} ms "
+                "(sensor_rate): set the IMU / sim rate and sensor_rate to match",
+                throttle_duration_sec=10.0,
+            )
 
     def _maybe_tick(self, stamp_sec: float):
         """imu trigger: run a control tick on the first sample at or after each tick boundary."""
@@ -224,34 +227,6 @@ class StateEstimatorNode(Node):
             self._next_tick_sec += self._nominal_dt
         self._tick()
 
-    def _integrate_sample(self, msg: Imu):
-        """every_sample mode: advance the shared orientation by this sample, dt from stamps."""
-        stamp_sec = _stamp_to_sec(msg.header.stamp)
-        accel = np.array([msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z])
-        gyro = np.array([msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z])
-        last = self._last_sample_sec
-        self._last_sample_sec = stamp_sec
-        prev_gyro, self._prev_gyro = self._prev_gyro, gyro
-        if not self._orientation.orientation_initialized:
-            self._orientation.initialize_orientation_from_accel(accel)
-            return
-        if last is None or stamp_sec <= last or stamp_sec - last > self._stale:
-            return  # first sample, duplicate stamp, or a gap: re-anchor without integrating
-        dt = min(stamp_sec - last, self._nominal_dt)
-        motion_acc = None
-        if self._motion_comp:
-            # Same as the training sensor sync's per-sample finite differences; the wheel part of
-            # d(v_fwd)/dt comes from /joint_states (its own stamps), the pitch-rate part from here.
-            gyro_dot = np.zeros(3) if prev_gyro is None else (gyro - prev_gyro) / dt
-            v_fwd = wheel_forward_speed(self._wheel_qd, gyro[0], self._radius)
-            v_fwd_dot = self._wheel_acc - gyro_dot[0] * self._radius
-            motion_acc = imu_motion_acceleration(
-                self._orientation.q_wb, gyro, gyro_dot, v_fwd, v_fwd_dot, self._imu_offset,
-                forward="forward" in self._motion_comp, turn="turn" in self._motion_comp,
-                lever_arm="lever_arm" in self._motion_comp,
-            )
-        self._orientation.integrate_gyro(gyro, dt, accel, motion_acc)
-
     def _on_joint_states(self, msg: JointState):
         try:
             idx = [msg.name.index(n) for n in self._joint_names]
@@ -261,16 +236,9 @@ class StateEstimatorNode(Node):
                 self._warned_missing = True
             return
         vel = np.array([msg.velocity[i] for i in idx], dtype=float) * self._wheel_sign
-        # Same as the sim: a positive joint velocity rolls the robot backward.
-        qd = float(vel.mean())
-        self._wheel_v = -qd * self._radius
-        stamp_sec = _stamp_to_sec(msg.header.stamp)
-        last, self._last_js_sec = self._last_js_sec, stamp_sec
-        if last is None or stamp_sec <= last or stamp_sec - last > self._stale:
-            self._wheel_acc = 0.0
-        else:
-            self._wheel_acc = -(qd - self._wheel_qd) * self._radius / (stamp_sec - last)
-        self._wheel_qd = qd
+        # urdf/v2: a positive joint velocity (about +Y) rolls the robot forward.
+        self._wheel_v = float(vel.mean()) * self._radius
+        self._js.append((_stamp_to_sec(msg.header.stamp), self._wheel_v))
         self._js_rx = self._now()
 
     # ------------------------------------------------------------------ estimation tick
@@ -288,6 +256,17 @@ class StateEstimatorNode(Node):
         stamp_sec = _stamp_to_sec(msg.header.stamp)
         if self._last_stamp_sec is not None and stamp_sec <= self._last_stamp_sec:
             return  # no new IMU sample since the last tick
+        wheel_v = self._wheel_v
+        if self._sync_js:
+            match = nearest_by_stamp(self._js, stamp_sec, self._max_skew)
+            if match is None:
+                self.get_logger().warn(
+                    f"No /joint_states within {self._max_skew * 1e3:.0f} ms of the /imu stamp; skipping the tick "
+                    "(if the wheel driver doesn't stamp its messages, set sync_joint_states: false)",
+                    throttle_duration_sec=5.0,
+                )
+                return
+            wheel_v = match[1]
         if self._last_stamp_sec is None:
             dt = self._nominal_dt
         else:
@@ -296,54 +275,43 @@ class StateEstimatorNode(Node):
 
         accel = np.array([msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z])
         gyro = np.array([msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z])
-        wheel_v = self._wheel_v
+        q_wb = np.array([msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w])
+        if self._q_odom is None:
+            self._q_odom = quat_from_z_angle(-yaw_angle(q_wb))
+        q_odom = quat_mul(self._q_odom, q_wb)  # body -> odom: the IMU's orientation, yaw zeroed at reset
 
-        # One orientation step shared by both filters (already integrated per sample in
-        # every_sample mode, so only gravity compensation is left).
-        if self._every_sample:
-            if not self._orientation.orientation_initialized:
-                self._orientation.initialize_orientation_from_accel(accel)
-            linear_acc_b = self._orientation.compensate_gravity(accel)
-        else:
-            linear_acc_b = self._orientation.step_orientation(accel, gyro, dt)
-        v_y, v_z = self._policy_kf.kalman_update(linear_acc_b[1:3], wheel_v, dt)
-        self._odom_kf.update(linear_acc_b, gyro, wheel_v, self._orientation.q_wb, dt)
+        # Gravity compensation is yaw-independent, so both filters share it.
+        linear_acc_b = compensate_gravity(q_wb, accel)
+        v_x, v_z = self._policy_kf.kalman_update(linear_acc_b[[0, 2]], wheel_v, dt)
+        self._odom_kf.update(linear_acc_b, gyro, wheel_v, q_odom, dt)
 
-        self._publish_body_state(msg.header.stamp, gyro, accel, v_y, v_z)
-        self._publish_odom(msg.header.stamp, gyro)
+        self._publish_body_state(msg.header.stamp, v_x, v_z)
+        self._publish_odom(msg.header.stamp, gyro, q_odom)
 
-        if self._orientation.tilt_angle() > self._fall_limit:
-            self._policy_kf.reset()  # also resets the shared orientation estimator
+        if tilt_angle(q_wb) > self._fall_limit:
+            self._policy_kf.reset()
             self._odom_kf.reset_velocity()
             self.get_logger().warn(
-                f"Fall detected (tilt > {np.degrees(self._fall_limit):.0f} deg) -- resetting the filters' "
-                "orientation/velocity estimate."
+                f"Fall detected (tilt > {np.degrees(self._fall_limit):.0f} deg) -- resetting the velocity estimate.",
+                throttle_duration_sec=1.0,
             )
 
     # ------------------------------------------------------------------ outputs
 
-    def _publish_body_state(self, stamp, gyro, accel, v_y, v_z):
+    def _publish_body_state(self, stamp, v_x, v_z):
         out = StateEstimate()
         out.header.stamp = stamp
-        out.header.frame_id = self._chassis_frame
-        out.linear_velocity.y = float(v_y)
+        out.header.frame_id = self._base_frame
+        out.linear_velocity.x = float(v_x)
         out.linear_velocity.z = float(v_z)
-        out.angular_velocity.x, out.angular_velocity.y, out.angular_velocity.z = map(float, gyro)
-        out.linear_acceleration.x, out.linear_acceleration.y, out.linear_acceleration.z = map(float, accel)
-        (
-            out.orientation.x,
-            out.orientation.y,
-            out.orientation.z,
-            out.orientation.w,
-        ) = map(float, self._orientation.q_wb)
         self._body_state_pub.publish(out)
 
-    def _publish_odom(self, stamp, gyro):
-        q_base = quat_mul(self._orientation.q_wb, self._q_correction)
+    def _publish_odom(self, stamp, gyro, q_odom):
+        # The body frame is base_link: no frame change needed.
+        q_base = q_odom
         pos = self._odom_kf.position
-        R = self._R_base_chassis
-        v_base = R @ self._odom_kf.velocity_b
-        w_base = R @ gyro
+        v_base = self._odom_kf.velocity_b
+        w_base = gyro
 
         odom = Odometry()
         odom.header.stamp = stamp
@@ -365,7 +333,7 @@ class StateEstimatorNode(Node):
         odom.pose.covariance = pose_cov
 
         twist_cov = [0.0] * 36
-        P_lin = R @ self._odom_kf.P[0:3, 0:3] @ R.T
+        P_lin = self._odom_kf.P[0:3, 0:3]
         for i in range(3):
             for j in range(3):
                 twist_cov[i * 6 + j] = float(P_lin[i, j])

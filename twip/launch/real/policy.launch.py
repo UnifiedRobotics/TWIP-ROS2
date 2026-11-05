@@ -1,4 +1,4 @@
-"""RL policy node (twip_controller): /body_states + /joint_states + /cmd_vel -> /joint_commands.
+"""RL policy node (twip_controller): /imu + /body_states + /joint_states + /cmd_vel -> /joint_commands.
 
 Needs torch. The node runs under `python` (default: whichever `python3` is first on PATH), so
 activating a venv with torch before launching is enough: the Isaac Lab venv in sim, or the

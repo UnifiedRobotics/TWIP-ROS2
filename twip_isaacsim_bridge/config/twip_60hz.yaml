@@ -1,6 +1,6 @@
 # Isaac Sim as the Twip's hardware at 120 Hz physics, for a policy trained at 60 Hz control
 # (sim dt 1/120, decimation 2). Use with:
-#   ros2 launch twip bringup.launch.py use_sim_time:=true control_rate:=60 \
+#   ros2 launch twip bringup.launch.py use_sim_time:=true control_rate:=60 sensor_rate:=120 \
 #     sim_config:=$(ros2 pkg prefix twip_isaacsim_bridge)/share/twip_isaacsim_bridge/config/twip_60hz.yaml
 isaacsim:
   physics_dt: 0.008333333333333333   # 120 Hz; the IMU and /joint_states publish every physics step
@@ -26,21 +26,23 @@ isaacsim:
     usd_path: assets/twip.usd
     prim_path: /World/Robot
     # Paths below are relative to prim_path itself (the robot root).
-    articulation_root_path: Geometry/base_link/chassis_link
-    root_link_name: chassis_link
+    articulation_root_path: Geometry/base_link/body_link
+    root_link_name: body_link
     imu_link_name: imu_link
-    lidar_mount_relative_path: Geometry/base_link/chassis_link/body_link/lidar_link
+    lidar_mount_relative_path: Geometry/base_link/body_link/imu_link   # the v2 robot has no lidar_link
 
   lidar:
     config: Example_Rotary
     elevation_range_deg: [0, 90.0]
     elevation_step_deg: 5.0
     tick_rate: 10.0
-    frame_id: lidar_link
+    frame_id: imu_link
     debug_vis: true
     translation_offset: [0.0, 0.0, 0.1]
 
   imu:
+    # Published in imu_link's axes (= base_link's in urdf/v2: X forward, Y left, Z up), whatever
+    # the root link; the rotation is read from the USD at startup.
     topic: /imu
     frame_id: imu_link
 

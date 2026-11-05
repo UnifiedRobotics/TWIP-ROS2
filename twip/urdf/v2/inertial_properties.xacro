@@ -1,0 +1,104 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <xacro:property name="body_link_com" value="0 0 0.021"/>
+    <xacro:property name="body_link_mass" value="4.923"/>
+    <xacro:property name="body_link_ixx" value="9.0e-3"/>
+    <xacro:property name="body_link_ixy" value="1.45e-5"/>
+    <xacro:property name="body_link_ixz" value="0.0"/>
+    <xacro:property name="body_link_iyy" value="1.8e-2"/>
+    <xacro:property name="body_link_iyz" value="-1.0e-4"/>
+    <xacro:property name="body_link_izz" value="1.4e-2"/>
+
+    <xacro:property name="left_wheel_com" value="0 0 0.017"/>
+    <xacro:property name="left_wheel_mass" value="0.216"/>
+    <xacro:property name="left_wheel_ixx" value="2.0e-4"/>
+    <xacro:property name="left_wheel_ixy" value="0.0"/>
+    <xacro:property name="left_wheel_ixz" value="0.0"/>
+    <xacro:property name="left_wheel_iyy" value="2.0e-4"/>
+    <xacro:property name="left_wheel_iyz" value="0.0"/>
+    <xacro:property name="left_wheel_izz" value="3.0e-4"/>
+
+    <xacro:property name="right_wheel_com" value="0 0 0.017"/>
+    <xacro:property name="right_wheel_mass" value="0.216"/>
+    <xacro:property name="right_wheel_ixx" value="2.0e-4"/>
+    <xacro:property name="right_wheel_ixy" value="0.0"/>
+    <xacro:property name="right_wheel_ixz" value="0.0"/>
+    <xacro:property name="right_wheel_iyy" value="2.0e-4"/>
+    <xacro:property name="right_wheel_iyz" value="0.0"/>
+    <xacro:property name="right_wheel_izz" value="3.0e-4"/>
+
+    <xacro:property name="imu_link_com" value="0 0 0"/>
+    <xacro:property name="imu_link_mass" value="0.06"/>
+    <xacro:property name="imu_link_ixx" value="0.0"/>
+    <xacro:property name="imu_link_ixy" value="0.0"/>
+    <xacro:property name="imu_link_ixz" value="0.0"/>
+    <xacro:property name="imu_link_iyy" value="0.0"/>
+    <xacro:property name="imu_link_iyz" value="0.0"/>
+    <xacro:property name="imu_link_izz" value="0.0"/>
+
+    <xacro:property name="realsense_link_com" value="0 0 0.013"/>
+    <xacro:property name="realsense_link_mass" value="0.632"/>
+    <xacro:property name="realsense_link_ixx" value="7.01e-5"/>
+    <xacro:property name="realsense_link_ixy" value="2.0e-7"/>
+    <xacro:property name="realsense_link_ixz" value="-4.0e-7"/>
+    <xacro:property name="realsense_link_iyy" value="1.0e-3"/>
+    <xacro:property name="realsense_link_iyz" value="7.01e-7"/>
+    <xacro:property name="realsense_link_izz" value="1.0e-3"/>
+
+    <xacro:property name="zed2_link_com" value="0 0 0.0155"/>
+    <xacro:property name="zed2_link_mass" value="1.194"/>
+    <xacro:property name="zed2_link_ixx" value="2.0e-4"/>
+    <xacro:property name="zed2_link_ixy" value="0.0"/>
+    <xacro:property name="zed2_link_ixz" value="0.0"/>
+    <xacro:property name="zed2_link_iyy" value="3.0e-3"/>
+    <xacro:property name="zed2_link_iyz" value="0.0"/>
+    <xacro:property name="zed2_link_izz" value="3.0e-3"/>
+
+    <xacro:macro name="link_inertial" params="xyz mass ixx ixy ixz iyy iyz izz">
+        <inertial>
+            <origin xyz="${xyz}"/>
+            <mass value="${mass}"/>
+            <inertia ixx="${ixx}" ixy="${ixy}" ixz="${ixz}"
+                     iyx="${ixy}" iyy="${iyy}" iyz="${iyz}"
+                     izx="${ixz}" izy="${iyz}" izz="${izz}"/>
+        </inertial>
+    </xacro:macro>
+
+    <xacro:macro name="body_link_inertial">
+        <xacro:link_inertial xyz="${body_link_com}" mass="${body_link_mass}"
+                             ixx="${body_link_ixx}" ixy="${body_link_ixy}" ixz="${body_link_ixz}"
+                             iyy="${body_link_iyy}" iyz="${body_link_iyz}" izz="${body_link_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="left_wheel_inertial">
+        <xacro:link_inertial xyz="${left_wheel_com}" mass="${left_wheel_mass}"
+                             ixx="${left_wheel_ixx}" ixy="${left_wheel_ixy}" ixz="${left_wheel_ixz}"
+                             iyy="${left_wheel_iyy}" iyz="${left_wheel_iyz}" izz="${left_wheel_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="right_wheel_inertial">
+        <xacro:link_inertial xyz="${right_wheel_com}" mass="${right_wheel_mass}"
+                             ixx="${right_wheel_ixx}" ixy="${right_wheel_ixy}" ixz="${right_wheel_ixz}"
+                             iyy="${right_wheel_iyy}" iyz="${right_wheel_iyz}" izz="${right_wheel_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="imu_link_inertial">
+        <xacro:link_inertial xyz="${imu_link_com}" mass="${imu_link_mass}"
+                             ixx="${imu_link_ixx}" ixy="${imu_link_ixy}" ixz="${imu_link_ixz}"
+                             iyy="${imu_link_iyy}" iyz="${imu_link_iyz}" izz="${imu_link_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="realsense_link_inertial">
+        <xacro:link_inertial xyz="${realsense_link_com}" mass="${realsense_link_mass}"
+                             ixx="${realsense_link_ixx}" ixy="${realsense_link_ixy}" ixz="${realsense_link_ixz}"
+                             iyy="${realsense_link_iyy}" iyz="${realsense_link_iyz}" izz="${realsense_link_izz}"/>
+    </xacro:macro>
+
+    <xacro:macro name="zed2_link_inertial">
+        <xacro:link_inertial xyz="${zed2_link_com}" mass="${zed2_link_mass}"
+                             ixx="${zed2_link_ixx}" ixy="${zed2_link_ixy}" ixz="${zed2_link_ixz}"
+                             iyy="${zed2_link_iyy}" iyz="${zed2_link_iyz}" izz="${zed2_link_izz}"/>
+    </xacro:macro>
+
+</robot>

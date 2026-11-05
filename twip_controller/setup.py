@@ -30,7 +30,7 @@ setup(
     zip_safe=True,
     maintainer='legion5',
     maintainer_email='ksementilli@hotmail.ca',
-    description='RL policy inference for the Twip robot: /body_states + /joint_states + /cmd_vel -> /joint_commands.',
+    description='RL policy inference for the Twip robot: /imu + /body_states + /joint_states + /cmd_vel -> /joint_commands.',
     license='TODO: License declaration',
     extras_require={
         'test': [

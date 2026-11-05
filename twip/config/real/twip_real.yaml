@@ -1,8 +1,15 @@
 # Parameters for the real-robot stack (launch/real/). Keys are per node name.
 #
+# Rates: sensors (TM151 /imu, and /joint_states) at 100 Hz, policy/estimator at 50 Hz. Both must
+# match the checkpoint's training (sim.dt = 1/sensor rate, decimation = sensor / control rate);
+# twip_policy warns on a mismatch. Override per run with bringup.launch.py sensor_rate:=...
+# control_rate:=... The CAN node publishes /joint_states at its own rate: it must keep up with
+# the sensor rate, and stamp its messages (or set sync_joint_states: false below).
+#
 # Prerequisites
 #   * URCAN_ROS publishes /joint_states (left_wheel_joint, right_wheel_joint; rad, rad/s) in the
-#     SIM sign convention -- a positive velocity on both wheels rolls the robot BACKWARD -- and
+#     urdf/v2 sign convention -- both joints turn about +Y, so a positive velocity on both wheels
+#     rolls the robot FORWARD -- and
 #     subscribes /joint_commands as sensor_msgs/JointState (velocity in rad/s, position/effort
 #     empty). If a wheel is inverted on the hardware side, set wheel_sign to -1 for it
 #     (state_estimator and twip_policy both).
@@ -18,24 +25,45 @@
 #
 # TM151 mounting check (imu_to_body): with the robot upright and still, `ros2 topic echo /imu`
 # must show linear_acceleration ~ (0, 0, +9.8). Tilting the top of the robot forward (toward
-# its driving direction, +Y) must give a POSITIVE angular_velocity.x, the sim's sign. Adjust
-# imu_to_body (row-major rotation, sensor frame -> body frame: X lateral, Y forward, Z up)
+# its driving direction, +X) must give a POSITIVE angular_velocity.y (right-hand rule about +Y,
+# the axle pointing left). Adjust imu_to_body (row-major rotation, sensor frame -> body frame
+# = base_link: X forward, Y left, Z up)
 # until both hold. Keep the robot still for gyro_calib_s seconds at startup.
+#
+# TM151 sensor frame: +X out of the front face, +Z out of the metal housing, +Y left seen from
+# behind. Its accelerometer reports the gravity vector (-specific force: -1 g on the axis pointing
+# up), so accel_scale is negative to give /imu specific force like the sim. Orientation on /imu is
+# the TM151's own fusion (Quaternion object; W first, sensor -> device world, Z up), rotated by
+# imu_to_body into the body frame. Upright and still, the orientation must read ~identity in
+# roll/pitch (tm151_node logs the tilt at startup, and errors if orientation and accelerometer
+# disagree on "up").
+#
+# imu_to_body below: the TM151 mounted housing up with its front face toward the robot's
+# forward direction, so its frame is base_link's (imu_link in urdf/v2). Front face pointing
+# backward instead: [-1, 0, 0,  0, -1, 0,  0, 0, 1].
 
 tm151_node:
   ros__parameters:
     port: /dev/ttyACM0
     baud: 115200
-    poll_hz: 100.0          # 0 = rely on the device's own streaming output profile
+    rate: 100               # the TM151's configured output rate = /imu rate [Hz]: 50 | 100 | 200 | 400.
+                            # Set on the device (SYD tool; factory: 50); the node warns if the stream differs.
     frame_id: imu_link
-    imu_to_body: [1.0, 0.0, 0.0,
+    imu_to_body: [1.0, 0.0, 0.0,            # rows: body X (forward), Y (left), Z (up) in sensor axes
                   0.0, 1.0, 0.0,
                   0.0, 0.0, 1.0]
+    imu_world_to_world: [1.0, 0.0, 0.0,     # TM151 world -> sim world (both Z up)
+                         0.0, 1.0, 0.0,
+                         0.0, 0.0, 1.0]
+    accel_scale: -9.8158    # m/s^2 per g; negative: the TM151 reports -specific force, the sim specific force
     gyro_calib_s: 2.0
 
 state_estimator:
   ros__parameters:
-    control_rate: 30.0                   # the rate the policy was trained at
+    control_rate: 50.0                   # the rate the policy was trained at
+    sensor_rate: 100.0                   # /imu and /joint_states rate; a whole multiple of control_rate
+    sync_joint_states: true              # use the /joint_states sample stamped nearest each /imu sample
+    max_stamp_skew: 0.0                  # [s] how near; 0 = 1.5 sensor periods
     trigger: imu                         # imu: tick in the /imu callback (lowest latency) | timer
     wheel_radius: 0.05
     joint_names: [left_wheel_joint, right_wheel_joint]
@@ -45,23 +73,12 @@ state_estimator:
     process_noise_velocity: 0.05
     process_noise_bias: 0.001
     measurement_noise: 0.05
-    # Orientation options (see twip_state_estimator/estimation.py). Must match the checkpoint's
-    # training estimator (TWIP-RL TwipEnvCfg.sensor_sync): every_sample, tilt_kp 2.0 and all
-    # motion compensation (1.9 deg mean tilt error in sim while driving). The 2026-09-04 checkpoint's
-    # exact estimator is gyro_integration: tick, tilt_kp: 0.0, motion_comp: [""].
-    gyro_integration: every_sample       # tick | every_sample (integrate every /imu message)
-    tilt_kp: 2.0                         # accelerometer tilt correction gain [1/s], 0 = off
-    bias_ki: 0.0                         # gyro bias learning gain, 0 = off
-    accel_gate: 2.0                      # skip correction when | |accel| - g | > this [m/s^2]
-    motion_comp: [forward, turn, lever_arm]  # robot acceleration removed before the tilt correction
-    imu_offset: [0.0, 0.0626, 0.087]     # IMU position from the wheel axle, body frame [m]: MEASURE on the robot
+    # Orientation comes from /imu (tm151_node); the estimator only gravity-compensates with it.
     # Odometry filter only.
     lateral_noise: 0.1                   # no-slip pseudo-measurement
     vertical_noise: 0.05                 # ground-contact pseudo-measurement
-    chassis_yaw_offset: 1.5707963267948966   # must match chassis_joint rpy yaw in urdf/robot_core.xacro
     odom_frame: odom
     base_frame: base_link
-    chassis_frame: chassis_link
     publish_tf: true
 
 twip_policy:
@@ -74,3 +91,14 @@ twip_policy:
     cmd_vel_timeout: 0.5
     fall_limit_deg: 40.0
     auto_start: false
+    sync_joint_states: true              # as state_estimator
+    max_stamp_skew: 0.0                  # [s]; 0 = 1.5 training sensor periods (sim.dt)
+    # Heading hold: the joystick/nav yaw rate moves a target heading, and the policy is commanded
+    # clip(yaw rate + heading_stiffness * heading error, +-heading_max_rate). A zero yaw-rate command
+    # then holds heading. Same law and gains as TWIP-RL's TwipVelocityCommandCfg (heading_hold,
+    # heading_stiffness, heading_max_rate, max_heading_error), which new checkpoints are trained with.
+    heading_hold: true
+    heading_source: imu                  # imu: TM151 fused yaw | gyro: integrate the gyro about world Z
+    heading_stiffness: 1.0
+    heading_max_rate: 2.0                # [rad/s]
+    heading_max_error: 0.5               # [rad] anti-windup clamp; 0 = heading_max_rate / heading_stiffness

@@ -22,6 +22,9 @@ def _launch_setup(context):
         cmd.append('--headless')
     if LaunchConfiguration('ground_truth').perform(context).lower() == 'true':
         cmd.append('--ground-truth')
+    physics_rate = LaunchConfiguration('physics_rate').perform(context)
+    if physics_rate:
+        cmd += ['--physics-rate', physics_rate]
     return [ExecuteProcess(cmd=cmd, output='screen')]
 
 
@@ -35,5 +38,8 @@ def generate_launch_description():
         DeclareLaunchArgument('headless', default_value='false', description='Run without a viewport window.'),
         DeclareLaunchArgument('ground_truth', default_value='false',
                               description='Publish simulator ground truth on /ground_truth/odom (overrides the config).'),
+        DeclareLaunchArgument('physics_rate', default_value='',
+                              description='Physics rate [Hz] = /imu and /joint_states rate (overrides the config\'s '
+                                          'physics_dt). Empty = the config value.'),
         OpaqueFunction(function=_launch_setup),
     ])

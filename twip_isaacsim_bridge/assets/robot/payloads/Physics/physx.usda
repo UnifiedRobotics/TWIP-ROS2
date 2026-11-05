@@ -4,16 +4,16 @@
         string creator = "URDF USD Converter v0.1.3"
     }
     defaultPrim = "twip"
-    doc = """Generated from Composed Stage of root layer /tmp/tmpayeocaia/twip.usdc
+    doc = """Generated from Composed Stage of root layer /tmp/tmpy3agffhj/twip.usdc
 
 
-Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/usdex_robot/twip.usdc
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_3x2p77ct/usdex_robot/twip.usdc
 
 
-Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/temp_robot/robot.usd
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_3x2p77ct/temp_robot/robot.usd
 
 
-Generated from Composed Stage of root layer /home/legion5/Projects/Twip/source/Twip/assets/robot/payloads/base.usd
+Generated from Composed Stage of root layer /home/legion5/Projects/Twip/source/Twip/assets/v2/robot/payloads/base.usd
 """
     kilogramsPerUnit = 1
     metersPerUnit = 1
@@ -27,13 +27,13 @@ over "twip"
 {
     over "Physics"
     {
-        over "left_wheel_joint" (
+        over "right_wheel_joint" (
             prepend apiSchemas = ["PhysxJointAPI"]
         )
         {
         }
 
-        over "right_wheel_joint" (
+        over "left_wheel_joint" (
             prepend apiSchemas = ["PhysxJointAPI"]
         )
         {

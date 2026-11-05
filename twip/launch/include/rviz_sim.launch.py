@@ -20,7 +20,7 @@ def generate_launch_description():
     # Include rsp.launch.py
     rsp = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
-            get_package_share_directory(package_name), 'launch', 'rsp.launch.py')),
+            get_package_share_directory(package_name), 'launch', 'include', 'rsp.launch.py')),
         # launch_arguments={'HW_mode' : HW_mode, 'cmd_mode': cmd_mode, }.items()  
     )
 
@@ -33,7 +33,7 @@ def generate_launch_description():
     )
 
     rviz_config_file = os.path.join(
-        get_package_share_directory(package_name), 'config', 'rviz_rsp.rviz'
+        get_package_share_directory(package_name), 'config', 'rviz', 'rviz_rsp.rviz'
     )
 
     node_rviz = Node(

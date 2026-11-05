@@ -19,7 +19,11 @@ class SerialReader(threading.Thread):
 
     If `request_cmds` is given, the reader actively polls the device for those object types
     (via the protocol's Request command) at `request_hz`, instead of relying on the device's
-    auto-streamed output profile already including them.
+    auto-streamed output profile already including them. (On the TM151 a request only re-sends the
+    latest sample: it doesn't raise the measurement rate beyond the device's output rate.)
+
+    Reads return as soon as any bytes are available, so each frame is handed on (and stamped by
+    the caller) when it arrives rather than in batches.
     """
 
     def __init__(self, port, baud, on_object, request_cmds=None, request_hz=100.0, on_error=None):
@@ -38,10 +42,10 @@ class SerialReader(threading.Thread):
         # Opened and closed within this thread so a concurrent stop() from another thread
         # can never race a close() against an in-flight read().
         try:
-            self.ser = serial.Serial(self.port, self.baud, timeout=0.1)
+            self.ser = serial.Serial(self.port, self.baud, timeout=0.005)
             last_request = 0.0
             while not self.stop_flag.is_set():
-                chunk = self.ser.read(256)
+                chunk = self.ser.read(self.ser.in_waiting or 1)
                 if chunk:
                     for frame in self.parser.feed(chunk):
                         obj = decode_object(frame)

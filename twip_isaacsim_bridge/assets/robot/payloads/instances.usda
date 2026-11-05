@@ -3,16 +3,16 @@
     customLayerData = {
         string creator = "URDF USD Converter v0.1.3"
     }
-    doc = """Generated from Composed Stage of root layer /tmp/tmpayeocaia/twip.usdc
+    doc = """Generated from Composed Stage of root layer /tmp/tmpy3agffhj/twip.usdc
 
 
-Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/usdex_robot/twip.usdc
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_3x2p77ct/usdex_robot/twip.usdc
 
 
-Generated from Composed Stage of root layer /tmp/urdf_import_robot_w9x5l0zg/temp_robot/robot.usd
+Generated from Composed Stage of root layer /tmp/urdf_import_robot_3x2p77ct/temp_robot/robot.usd
 
 
-Generated from Composed Stage of root layer /home/legion5/Projects/Twip/source/Twip/assets/robot/payloads/base.usd
+Generated from Composed Stage of root layer /home/legion5/Projects/Twip/source/Twip/assets/v2/robot/payloads/base.usd
 """
     kilogramsPerUnit = 1
     metersPerUnit = 1
@@ -21,42 +21,6 @@ Generated from Composed Stage of root layer /home/legion5/Projects/Twip/source/T
 
 def Scope "Instances"
 {
-    def Xform "twip_chassis_link" (
-        prepend references = @./geometries.usd@</Geometries/twip_chassis_link>
-    )
-    {
-        over "twip_chassis_link" (
-            apiSchemas = ["MaterialBindingAPI"]
-        )
-        {
-            custom rel material:binding
-            prepend rel material:binding = </Instances/twip_chassis_link/VisualMaterials/grey>
-        }
-
-        def Scope "VisualMaterials"
-        {
-            def Material "grey" (
-                instanceable = true
-                prepend references = @./materials.usda@</Materials/grey>
-            )
-            {
-            }
-        }
-    }
-
-    def Xform "twip_chassis_link_1" (
-        prepend references = @./geometries.usd@</Geometries/twip_chassis_link>
-    )
-    {
-        over "twip_chassis_link" (
-            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
-        )
-        {
-            token physics:approximation = "convexHull"
-            token purpose = "guide"
-        }
-    }
-
     def Xform "twip_body_link" (
         prepend references = @./geometries.usd@</Geometries/twip_body_link>
     )
@@ -66,14 +30,14 @@ def Scope "Instances"
         )
         {
             custom rel material:binding
-            prepend rel material:binding = </Instances/twip_body_link/VisualMaterials/dark_grey>
+            prepend rel material:binding = </Instances/twip_body_link/VisualMaterials/grey>
         }
 
         def Scope "VisualMaterials"
         {
-            def Material "dark_grey" (
+            def Material "grey" (
                 instanceable = true
-                prepend references = @./materials.usda@</Materials/dark_grey>
+                prepend references = @./materials.usda@</Materials/grey>
             )
             {
             }
@@ -93,16 +57,16 @@ def Scope "Instances"
         }
     }
 
-    def Xform "twip_lidar_link" (
-        prepend references = @./geometries.usd@</Geometries/twip_lidar_link>
+    def Xform "imu_link" (
+        prepend references = @./geometries.usd@</Geometries/imu_link>
     )
     {
-        over "twip_lidar_link" (
+        over "imu_link" (
             apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom rel material:binding
-            prepend rel material:binding = </Instances/twip_lidar_link/VisualMaterials/black>
+            prepend rel material:binding = </Instances/imu_link/VisualMaterials/black>
         }
 
         def Scope "VisualMaterials"
@@ -116,11 +80,11 @@ def Scope "Instances"
         }
     }
 
-    def Xform "twip_lidar_link_1" (
-        prepend references = @./geometries.usd@</Geometries/twip_lidar_link>
+    def Xform "imu_link_1" (
+        prepend references = @./geometries.usd@</Geometries/imu_link>
     )
     {
-        over "twip_lidar_link" (
+        over "imu_link" (
             apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
         )
         {
@@ -129,16 +93,16 @@ def Scope "Instances"
         }
     }
 
-    def Xform "twip_imu_link" (
-        prepend references = @./geometries.usd@</Geometries/twip_imu_link>
+    def Xform "realsense_link" (
+        prepend references = @./geometries.usd@</Geometries/realsense_link>
     )
     {
-        over "twip_imu_link" (
+        over "realsense_link" (
             apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom rel material:binding
-            prepend rel material:binding = </Instances/twip_imu_link/VisualMaterials/black>
+            prepend rel material:binding = </Instances/realsense_link/VisualMaterials/black>
         }
 
         def Scope "VisualMaterials"
@@ -152,11 +116,47 @@ def Scope "Instances"
         }
     }
 
-    def Xform "twip_imu_link_1" (
-        prepend references = @./geometries.usd@</Geometries/twip_imu_link>
+    def Xform "realsense_link_1" (
+        prepend references = @./geometries.usd@</Geometries/realsense_link>
     )
     {
-        over "twip_imu_link" (
+        over "realsense_link" (
+            apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
+        )
+        {
+            token physics:approximation = "convexHull"
+            token purpose = "guide"
+        }
+    }
+
+    def Xform "zed2_link" (
+        prepend references = @./geometries.usd@</Geometries/zed2_link>
+    )
+    {
+        over "zed2_link" (
+            apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/zed2_link/VisualMaterials/black>
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/black>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "zed2_link_1" (
+        prepend references = @./geometries.usd@</Geometries/zed2_link>
+    )
+    {
+        over "zed2_link" (
             apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "PhysicsMeshCollisionAPI", "NewtonMeshCollisionAPI"]
         )
         {

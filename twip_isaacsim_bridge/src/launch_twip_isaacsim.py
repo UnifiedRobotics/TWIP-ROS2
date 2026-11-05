@@ -47,6 +47,12 @@ parser.add_argument(
     default=None,
     help="Path to the isaacsim YAML config (default: config/twip.yaml in this package).",
 )
+parser.add_argument(
+    "--physics-rate",
+    type=float,
+    default=0.0,
+    help="Physics (and IMU / joint state publish) rate [Hz], overriding the config's physics_dt. 0 = use the config.",
+)
 args, _ = parser.parse_known_args()
 
 config_path = Path(args.config) if args.config else _PACKAGE_ROOT / "config" / "twip.yaml"
@@ -78,7 +84,7 @@ from ground_plane import add_ground_plane
 from physx_properties import apply_twip_physx_properties
 from reset_bridge import ResetBridge
 from robot_respawn import RobotRespawner
-from twip_imu import TwipImu
+from twip_imu import TwipImu, imu_mount_quat
 from wheel_drive import WHEEL_JOINT_NAMES, WheelDrive
 
 # Enable the ROS 2 bridge so the RtxLidar*ROS2Publish* writers and rclpy are available.
@@ -141,7 +147,7 @@ lidar.create()
 # Physics runs every loop iteration; only every RENDER_EVERY-th step renders (the viewport and
 # the RTX lidar run on rendered frames, so they don't need the physics rate). When steps are
 # skipped, the OmniGraph bridges must tick on physics steps instead of rendered frames.
-PHYSICS_DT = float(cfg.get("physics_dt", 1.0 / 60.0))
+PHYSICS_DT = 1.0 / args.physics_rate if args.physics_rate > 0 else float(cfg.get("physics_dt", 1.0 / 60.0))
 RENDER_HZ = float(cfg.get("render_hz", 0.0))
 RENDER_EVERY = max(1, round(1.0 / (PHYSICS_DT * RENDER_HZ))) if RENDER_HZ > 0 else 1
 GRAPH_TRIGGER = "physics" if RENDER_EVERY > 1 else "render"
@@ -204,8 +210,12 @@ joint_state_pub = JointStatePublisher(WHEEL_JOINT_NAMES, topic=joint_states_topi
 joint_state_pub.describe(joint_states_topic)
 
 imu_cfg = cfg.get("imu", {})
-imu_pub = ImuPublisher(**imu_cfg)
-print(f"[INFO] IMU publishing sensor_msgs/Imu on {imu_cfg.get('topic', '/imu')}")
+imu_mount = imu_mount_quat(
+    stage_utils.get_current_stage(backend="usd"), robot_prim_path, robot_cfg["root_link_name"], robot_cfg["imu_link_name"]
+)
+imu_pub = ImuPublisher(**imu_cfg, mount_quat=imu_mount)
+print(f"[INFO] IMU publishing sensor_msgs/Imu on {imu_cfg.get('topic', '/imu')} in {robot_cfg['imu_link_name']} axes "
+      f"(rotation from {robot_cfg['root_link_name']}, XYZW: {[round(float(c), 4) for c in imu_mount]})")
 
 cmd_cfg = cfg.get("joint_commands", {})
 joint_cmd = JointCommandSubscriber(
@@ -258,8 +268,8 @@ try:
         twip_imu.update(dt=PHYSICS_DT)
         # Joint states first: the state estimator ticks on /imu and must already have the wheel
         # data of the same physics step (as Isaac Lab samples both together).
-        joint_state_pub.publish(*wheel_drive.get_joint_state())
-        imu_pub.publish(twip_imu.ang_vel_b, twip_imu.lin_acc_b)
+        joint_state_pub.publish(*wheel_drive.get_joint_state(), wheel_drive.get_joint_efforts())
+        imu_pub.publish(twip_imu.quat_w, twip_imu.ang_vel_b, twip_imu.lin_acc_b)
 
         step_count += 1
         if args.test and step_count >= 60:

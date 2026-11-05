@@ -17,10 +17,11 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def _launch_setup(context):
     overrides = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
-    # An empty control_rate keeps the params-file value.
-    control_rate = LaunchConfiguration('control_rate').perform(context)
-    if control_rate:
-        overrides['control_rate'] = float(control_rate)
+    # An empty control_rate / sensor_rate keeps the params-file value.
+    for name in ('control_rate', 'sensor_rate'):
+        value = LaunchConfiguration(name).perform(context)
+        if value:
+            overrides[name] = float(value)
     return [Node(
         package='twip_state_estimator',
         executable='state_estimator',
@@ -40,6 +41,9 @@ def generate_launch_description():
                               description='Follow /clock (Isaac Sim) instead of wall-clock time.'),
         DeclareLaunchArgument('control_rate', default_value='',
                               description='Control loop rate [Hz]; must match the policy checkpoint. '
+                                          'Empty = the params file value.'),
+        DeclareLaunchArgument('sensor_rate', default_value='',
+                              description='/imu and /joint_states rate [Hz]; a whole multiple of control_rate. '
                                           'Empty = the params file value.'),
         OpaqueFunction(function=_launch_setup),
     ])

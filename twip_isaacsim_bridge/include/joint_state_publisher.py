@@ -50,7 +50,7 @@ class JointStatePublisher:
         """Forget the unwrapping history (e.g. after a respawn teleports the robot)."""
         self._unwrapped = self._last_raw = None
 
-    def publish(self, positions, velocities) -> None:
+    def publish(self, positions, velocities, efforts=None) -> None:
         from sim_time import stamp_now
 
         msg = self._JointState()
@@ -60,6 +60,8 @@ class JointStatePublisher:
 
         msg.position = [float(p) for p in self._unwrap([float(p) for p in np.ravel(positions)])]
         msg.velocity = [float(v) for v in np.ravel(velocities)]
+        if efforts is not None:
+            msg.effort = [float(e) for e in np.ravel(efforts)]
         self._pub.publish(msg)
 
     def describe(self, topic: str) -> None:

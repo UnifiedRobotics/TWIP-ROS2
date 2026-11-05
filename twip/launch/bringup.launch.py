@@ -9,8 +9,8 @@
 Identical in both modes (all on sim time when use_sim_time:=true):
 
     gamepad -> joy_node -> teleop_twist_joy -> /cmd_vel_joy -> twist_mux -> /cmd_vel
-    /imu + /joint_states -> state_estimator -> /body_states, /odom (+TF)
-    /body_states + /joint_states + /cmd_vel -> twip_policy -> /joint_commands
+    /imu + /joint_states -> state_estimator -> /body_states (velocity), /odom (+TF)
+    /imu + /body_states + /joint_states + /cmd_vel -> twip_policy -> /joint_commands
     robot_state_publisher (URDF + TF)
 
 The policy publishes zeros until enabled (auto_start defaults to use_sim_time, so in Isaac Sim
@@ -92,7 +92,12 @@ def generate_launch_description():
                                           'service (default: true in sim, false on the real robot).'),
         DeclareLaunchArgument('control_rate', default_value='',
                               description='Control loop rate [Hz] (state_estimator); must match the policy '
-                                          'checkpoint. Empty = the params file value.'),
+                                          'checkpoint. Empty = the params file value (50).'),
+        DeclareLaunchArgument('sensor_rate', default_value='',
+                              description='Sensor rate [Hz]: TM151 /imu (50, 100, 200, 400) on the robot, physics '
+                                          '(/imu, /joint_states) in Isaac Sim; must match the checkpoint\'s sim.dt '
+                                          'and be a whole multiple of control_rate. Empty = the params file / sim '
+                                          'config value (100).'),
         DeclareLaunchArgument('headless', default_value='false', description='Isaac Sim without a viewport.'),
         DeclareLaunchArgument('sim_config', default_value=os.path.join(sim_pkg, 'config', 'twip.yaml'),
                               description='Isaac Sim bridge config (twip_isaacsim_bridge/config/twip.yaml).'),
@@ -112,15 +117,16 @@ def generate_launch_description():
                 IfCondition(PythonExpression(["'", use_sim_time, "' == 'true' and '",
                                               LaunchConfiguration('start_sim'), "' == 'true'"])),
                 headless=LaunchConfiguration('headless'), isaac_python=LaunchConfiguration('isaac_python'),
-                config=LaunchConfiguration('sim_config'), ground_truth=LaunchConfiguration('plot')),
+                config=LaunchConfiguration('sim_config'), ground_truth=LaunchConfiguration('plot'),
+                physics_rate=LaunchConfiguration('sensor_rate')),
         include(os.path.join(pkg, 'launch', 'real', 'hardware.launch.py'), UnlessCondition(use_sim_time),
-                params_file=params_file, port=LaunchConfiguration('port')),
+                params_file=params_file, port=LaunchConfiguration('port'), rate=LaunchConfiguration('sensor_rate')),
 
         # Shared stack.
         include(os.path.join(pkg, 'launch', 'include', 'rsp.launch.py'), use_sim_time=use_sim_time),
         include(os.path.join(pkg, 'launch', 'real', 'state_estimation.launch.py'),
                 params_file=params_file, use_sim_time=use_sim_time,
-                control_rate=LaunchConfiguration('control_rate')),
+                control_rate=LaunchConfiguration('control_rate'), sensor_rate=LaunchConfiguration('sensor_rate')),
         include(os.path.join(pkg, 'launch', 'real', 'policy.launch.py'),
                 params_file=params_file, use_sim_time=use_sim_time,
                 auto_start=LaunchConfiguration('auto_start'), checkpoint=LaunchConfiguration('checkpoint')),

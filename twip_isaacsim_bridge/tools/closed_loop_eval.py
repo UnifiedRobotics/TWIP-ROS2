@@ -7,8 +7,8 @@ holds a zero command for --hold seconds, then drives forward at --speed m/s for 
 (publishing /cmd_vel_joy), and reports:
 
   * when the policy stopped (all-zero /joint_commands) and whether the robot was really
-    falling then (true tilt) or the estimate tripped the fall check (false fall)
-  * max true tilt, RMS / max tilt-estimate error while up, forward distance (ground truth)
+    falling then (true tilt) or the /imu orientation tripped the fall check (false fall)
+  * max true tilt, RMS / max /imu tilt error while up, forward distance (ground truth)
 
     python3 tools/closed_loop_eval.py [--hold 10] [--drive 20] [--speed 0.3]
 """
@@ -22,7 +22,7 @@ import rclpy
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from sensor_msgs.msg import JointState
+from sensor_msgs.msg import Imu, JointState
 from twip_msgs.msg import StateEstimate
 
 
@@ -48,10 +48,11 @@ def main():
         s["pos"] = (m.pose.pose.position.x, m.pose.pose.position.y)
 
     def on_body(m):
-        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
         if s["t0"] is None:
-            s["t0"] = t
-        if s["true_tilt"] is not None and s["stopped_at"] is None:
+            s["t0"] = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+
+    def on_imu(m):
+        if s["t0"] is not None and s["true_tilt"] is not None and s["stopped_at"] is None:
             s["errs"].append(tilt_deg(m.orientation) - s["true_tilt"])
             s["true_max"] = max(s["true_max"], s["true_tilt"])
 
@@ -68,6 +69,7 @@ def main():
 
     node.create_subscription(Odometry, "/ground_truth/odom", on_gt, 50)
     node.create_subscription(StateEstimate, "/body_states", on_body, 50)
+    node.create_subscription(Imu, "/imu", on_imu, 50)
     node.create_subscription(JointState, "/joint_commands", on_cmd, 50)
     pub = node.create_publisher(Twist, "/cmd_vel_joy", 10)
 
@@ -93,12 +95,12 @@ def main():
     if s["stopped_at"] is None:
         print(f"policy ran the whole test ({args.hold:.0f} s hold + {args.drive:.0f} s at {args.speed} m/s)")
     else:
-        kind = "real fall" if (s["tilt_at_stop"] or 0.0) > 30.0 else "FALSE fall (estimate tripped the check)"
+        kind = "real fall" if (s["tilt_at_stop"] or 0.0) > 30.0 else "FALSE fall (not a tilt: stale input?)"
         print(f"policy stopped after {s['stopped_at']:.1f} s sim time; true tilt then "
               f"{s['tilt_at_stop']:.1f} deg -> {kind}")
     print(f"max true tilt while running: {s['true_max']:.1f} deg")
     if len(errs):
-        print(f"tilt estimate error while running: RMS {np.sqrt(np.mean(errs ** 2)):.2f} deg, "
+        print(f"/imu tilt error while running: RMS {np.sqrt(np.mean(errs ** 2)):.2f} deg, "
               f"max {np.max(np.abs(errs)):.2f} deg")
     if s["start_pos"] is not None and s["pos"] is not None:
         print(f"distance driven (ground truth): {math.dist(s['start_pos'], s['pos']):.2f} m")
